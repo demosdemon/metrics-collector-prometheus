@@ -989,7 +989,14 @@ mod tests {
 
         // Test zero
         let (m, e) = frexp(0.0);
-        assert_eq!(m, 0.0);
+        // frexp's zero/non-finite branch returns its input verbatim with no
+        // arithmetic (`if f == 0.0 || !f.is_finite() { return (f, 0); }`), so `m`
+        // is bit-for-bit the literal `0.0` passed in — exact comparison is the
+        // correct assertion here, not an approximation that needs an epsilon.
+        #[allow(clippy::float_cmp)]
+        {
+            assert_eq!(m, 0.0);
+        }
         assert_eq!(e, 0);
 
         // Test negative numbers
