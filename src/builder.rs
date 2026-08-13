@@ -12,16 +12,17 @@ use metrics_util::{
     MetricKindMask, Quantile,
 };
 
-use crate::common::Matcher;
+use crate::collector::{new_description_handles, Inner, PrometheusCollector};
 use crate::distribution::DistributionBuilder;
+use crate::error::BuildError;
+use crate::matcher::Matcher;
 use crate::native_histogram::NativeHistogramConfig;
-use crate::recorder::{new_description_handles, Inner, PrometheusRecorder};
 use crate::registry::AtomicStorage;
-use crate::{common::BuildError, PrometheusHandle};
+use crate::CollectorHandle;
 
 /// Builder for creating and installing a Prometheus recorder.
 #[derive(Debug)]
-pub struct PrometheusBuilder {
+pub struct PrometheusCollectorBuilder {
     quantiles: Vec<Quantile>,
     bucket_duration: Option<Duration>,
     bucket_count: Option<NonZeroU32>,
@@ -36,8 +37,8 @@ pub struct PrometheusBuilder {
     enable_unit_suffix: bool,
 }
 
-impl PrometheusBuilder {
-    /// Creates a new [`PrometheusBuilder`].
+impl PrometheusCollectorBuilder {
+    /// Creates a new [`PrometheusCollectorBuilder`].
     pub fn new() -> Self {
         let quantiles = parse_quantiles(&[0.0, 0.5, 0.9, 0.95, 0.99, 0.999, 1.0]);
 
@@ -269,7 +270,7 @@ impl PrometheusBuilder {
     ///
     /// If there is an error while building the recorder, or installing the recorder, an error variant will be returned
     /// describing the error.
-    pub fn install(self) -> Result<PrometheusHandle, BuildError> {
+    pub fn install(self) -> Result<CollectorHandle, BuildError> {
         let recorder = self.build();
         let handle = recorder.handle();
 
@@ -282,11 +283,11 @@ impl PrometheusBuilder {
     ///
     /// The caller is responsible for ensuring that upkeep is run periodically. See the **Upkeep and maintenance**
     /// section in the top-level crate documentation for more information.
-    pub fn build(self) -> PrometheusRecorder {
+    pub fn build(self) -> PrometheusCollector {
         self.build_with_clock(Clock::new())
     }
 
-    pub(crate) fn build_with_clock(self, clock: Clock) -> PrometheusRecorder {
+    pub(crate) fn build_with_clock(self, clock: Clock) -> PrometheusCollector {
         let (descriptions_wr, descriptions_rd) = new_description_handles();
 
         let inner = Inner {
@@ -308,13 +309,13 @@ impl PrometheusBuilder {
             counter_suffix: self.enable_recommended_naming.then_some("total"),
         };
 
-        PrometheusRecorder::from(inner)
+        PrometheusCollector::from(inner)
     }
 }
 
-impl Default for PrometheusBuilder {
+impl Default for PrometheusCollectorBuilder {
     fn default() -> Self {
-        PrometheusBuilder::new()
+        PrometheusCollectorBuilder::new()
     }
 }
 
@@ -328,8 +329,8 @@ mod tests {
     use metrics::{Key, Label, Recorder};
     use metrics_util::MetricKindMask;
 
-    use super::{Matcher, PrometheusBuilder};
-    use crate::render::{Bucket, LabelPair, Metric, MetricFamily, MetricKind, MetricValue};
+    use super::{Matcher, PrometheusCollectorBuilder};
+    use crate::snapshot::{Bucket, LabelPair, Metric, MetricFamily, MetricKind, MetricValue};
 
     static METADATA: metrics::Metadata =
         metrics::Metadata::new(module_path!(), metrics::Level::INFO, Some(module_path!()));
@@ -455,7 +456,7 @@ mod tests {
         const SUFFIX_VALUES: [f64; 3] = [20.0, 110.0, 1010.0];
         const FULL_VALUES: [f64; 3] = [25.0, 115.0, 1015.0];
 
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .set_buckets_for_metric(
                 Matcher::Full("metrics.testing foo".to_owned()),
                 &FULL_VALUES[..],
@@ -525,7 +526,7 @@ mod tests {
     fn test_idle_timeout_all() {
         let (clock, mock) = Clock::mock();
 
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .idle_timeout(MetricKindMask::ALL, Some(Duration::from_secs(10)))
             .set_quantiles(&[0.0, 1.0])
             .unwrap()
@@ -567,7 +568,7 @@ mod tests {
     fn test_idle_timeout_partial() {
         let (clock, mock) = Clock::mock();
 
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .idle_timeout(
                 MetricKindMask::COUNTER | MetricKindMask::HISTOGRAM,
                 Some(Duration::from_secs(10)),
@@ -613,7 +614,7 @@ mod tests {
     fn test_idle_timeout_staggered_distributions() {
         let (clock, mock) = Clock::mock();
 
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .idle_timeout(MetricKindMask::ALL, Some(Duration::from_secs(10)))
             .set_quantiles(&[0.0, 1.0])
             .unwrap()
@@ -704,7 +705,7 @@ mod tests {
     fn test_idle_timeout_doesnt_remove_recents() {
         let (clock, mock) = Clock::mock();
 
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .idle_timeout(MetricKindMask::ALL, Some(Duration::from_secs(10)))
             .build_with_clock(clock);
 
@@ -746,7 +747,7 @@ mod tests {
     fn test_idle_timeout_catches_delayed_idle() {
         let (clock, mock) = Clock::mock();
 
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .idle_timeout(MetricKindMask::ALL, Some(Duration::from_secs(10)))
             .build_with_clock(clock);
 
@@ -781,7 +782,7 @@ mod tests {
 
     #[test]
     pub fn test_global_labels() {
-        let recorder = PrometheusBuilder::new()
+        let recorder = PrometheusCollectorBuilder::new()
             .add_global_label("foo", "foo")
             .add_global_label("foo", "bar")
             .build();
@@ -797,7 +798,7 @@ mod tests {
 
     #[test]
     pub fn test_global_labels_overrides() {
-        let recorder = PrometheusBuilder::new().add_global_label("foo", "foo").build();
+        let recorder = PrometheusCollectorBuilder::new().add_global_label("foo", "foo").build();
 
         let key =
             Key::from_name("overridden").with_extra_labels(vec![Label::new("foo", "overridden")]);

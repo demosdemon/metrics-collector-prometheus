@@ -7,10 +7,44 @@ use indexmap::IndexMap;
 use metrics::{Counter, Gauge, Histogram, Key, KeyName, Metadata, Recorder, SharedString, Unit};
 use metrics_util::registry::{Recency, Registry};
 
-use crate::common::{LabelSet, Snapshot};
 use crate::distribution::{Distribution, DistributionBuilder};
 use crate::naming::sanitize_metric_name;
 use crate::registry::GenerationalAtomicStorage;
+
+/// Represents a set of labels as structured key-value pairs
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct LabelSet {
+    pub(crate) labels: Vec<(String, String)>,
+}
+
+impl LabelSet {
+    /// Creates a new `LabelSet` from the given key and a set of global labels.
+    pub fn from_key_and_global(
+        key: &metrics::Key,
+        global_labels: &IndexMap<String, String>,
+    ) -> Self {
+        let mut labels = global_labels.clone();
+        key.labels().for_each(|label| {
+            labels.insert(label.key().to_string(), label.value().to_string());
+        });
+        Self { labels: labels.into_iter().collect() }
+    }
+
+    /// Returns `true` if the label set is empty.
+    // Not called anywhere in-crate now that `LabelSet` is `pub(crate)` rather than the exporter's
+    // public API surface. Kept for parity with the rest of the type's small API.
+    #[allow(dead_code)]
+    pub fn is_empty(&self) -> bool {
+        self.labels.is_empty()
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Snapshot {
+    pub counters: HashMap<String, HashMap<LabelSet, u64>>,
+    pub gauges: HashMap<String, HashMap<LabelSet, f64>>,
+    pub distributions: HashMap<String, IndexMap<LabelSet, Distribution>>,
+}
 
 pub(crate) type DescriptionReadHandle =
     evmap::handles::ReadHandle<String, (SharedString, Option<Unit>)>;
@@ -44,7 +78,7 @@ pub(crate) struct Inner {
     pub(crate) descriptions_wr: Mutex<DescriptionWriteHandle>,
     pub global_labels: IndexMap<String, String>,
     // No longer read anywhere: it only ever gated whether a unit was folded into a *rendered
-    // text* name, and the text renderer is gone. Kept so `PrometheusBuilder`'s deprecated
+    // text* name, and the text renderer is gone. Kept so `PrometheusCollectorBuilder`'s deprecated
     // `set_enable_unit_suffix` (see its own `TODO` about merging into `enable_recommended_naming`)
     // still has a field to write into without changing its public signature in this task.
     #[allow(dead_code)]
@@ -120,9 +154,9 @@ impl Inner {
         Snapshot { counters, gauges, distributions }
     }
 
-    fn render_snapshot_and_descriptions(&self) -> crate::render::RenderedMetrics {
+    fn render_snapshot_and_descriptions(&self) -> crate::snapshot::RenderedMetrics {
         self.commit_outstanding_description_writes();
-        crate::render::render_snapshot_and_descriptions(
+        crate::snapshot::render_snapshot_and_descriptions(
             self.get_recent_metrics(),
             self.read_handle(),
             self.counter_suffix,
@@ -166,17 +200,17 @@ impl Inner {
 /// A Prometheus recorder.
 ///
 /// Most users will not need to interact directly with the recorder, and can simply deal with the
-/// builder methods on [`PrometheusBuilder`](crate::PrometheusBuilder) for building and installing
+/// builder methods on [`PrometheusCollectorBuilder`](crate::PrometheusCollectorBuilder) for building and installing
 /// the recorder/exporter.
 #[derive(Debug)]
-pub struct PrometheusRecorder {
+pub struct PrometheusCollector {
     inner: Arc<Inner>,
 }
 
-impl PrometheusRecorder {
-    /// Gets a [`PrometheusHandle`] to this recorder.
-    pub fn handle(&self) -> PrometheusHandle {
-        PrometheusHandle { inner: self.inner.clone() }
+impl PrometheusCollector {
+    /// Gets a [`CollectorHandle`] to this recorder.
+    pub fn handle(&self) -> CollectorHandle {
+        CollectorHandle { inner: self.inner.clone() }
     }
 
     fn add_description_if_missing(
@@ -198,13 +232,13 @@ impl PrometheusRecorder {
     }
 }
 
-impl From<Inner> for PrometheusRecorder {
+impl From<Inner> for PrometheusCollector {
     fn from(inner: Inner) -> Self {
-        PrometheusRecorder { inner: Arc::new(inner) }
+        PrometheusCollector { inner: Arc::new(inner) }
     }
 }
 
-impl Recorder for PrometheusRecorder {
+impl Recorder for PrometheusCollector {
     fn describe_counter(&self, key_name: KeyName, unit: Option<Unit>, description: SharedString) {
         self.add_description_if_missing(&key_name, description, unit);
     }
@@ -233,20 +267,20 @@ impl Recorder for PrometheusRecorder {
     }
 }
 
-/// Handle for accessing metrics stored via [`PrometheusRecorder`].
+/// Handle for accessing metrics stored via [`PrometheusCollector`].
 ///
-/// [`PrometheusHandle`] is how callers obtain metric data from an installed [`PrometheusRecorder`]:
+/// [`CollectorHandle`] is how callers obtain metric data from an installed [`PrometheusCollector`]:
 /// it renders a snapshot of the current metrics as a structured representation for the caller to
 /// consume or convert into a wire format of their choosing.
 #[derive(Clone, Debug)]
-pub struct PrometheusHandle {
+pub struct CollectorHandle {
     inner: Arc<Inner>,
 }
 
-impl PrometheusHandle {
+impl CollectorHandle {
     /// Takes a snapshot of the metrics held by the recorder, along with their
     /// descriptions, and returns a structured representation of that data.
-    pub fn render_snapshot_and_descriptions(&self) -> crate::render::RenderedMetrics {
+    pub fn render_snapshot_and_descriptions(&self) -> crate::snapshot::RenderedMetrics {
         self.inner.render_snapshot_and_descriptions()
     }
 

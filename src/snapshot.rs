@@ -4,19 +4,19 @@
 //! individual metrics with labels, and typed values) without being tied to a
 //! specific wire format. They serve as an intermediate representation that can
 //! be converted into protobuf, text exposition, or consumed directly by
-//! application code via [`PrometheusHandle::render_snapshot_and_descriptions`].
+//! application code via [`CollectorHandle::render_snapshot_and_descriptions`].
 //!
-//! [`PrometheusHandle::render_snapshot_and_descriptions`]: crate::PrometheusHandle::render_snapshot_and_descriptions
+//! [`CollectorHandle::render_snapshot_and_descriptions`]: crate::CollectorHandle::render_snapshot_and_descriptions
 
 use std::collections::hash_map::IntoIter as HashMapIntoIter;
 use std::collections::HashMap;
 
 use indexmap::IndexMap;
 
-use crate::common::Snapshot;
+use crate::collector::{DescriptionReadHandle, LabelSet, Snapshot};
+use crate::distribution::Distribution;
 use crate::naming::sanitize_metric_name;
-use crate::recorder::DescriptionReadHandle;
-use crate::LabelSet;
+use crate::native_histogram::NativeHistogram as NativeHistogramAccumulator;
 
 /// An iterator over [`MetricFamily`] values produced from a metrics snapshot.
 ///
@@ -28,7 +28,7 @@ use crate::LabelSet;
 pub struct RenderedMetrics {
     counters: HashMapIntoIter<String, HashMap<LabelSet, u64>>,
     gauges: HashMapIntoIter<String, HashMap<LabelSet, f64>>,
-    distributions: HashMapIntoIter<String, IndexMap<LabelSet, crate::Distribution>>,
+    distributions: HashMapIntoIter<String, IndexMap<LabelSet, Distribution>>,
     descriptions_rd: DescriptionReadHandle,
     counter_suffix: Option<&'static str>,
 }
@@ -267,11 +267,11 @@ fn render_gauge(
 
 fn render_distribution(
     name: &str,
-    by_labels: indexmap::IndexMap<LabelSet, crate::Distribution>,
+    by_labels: indexmap::IndexMap<LabelSet, Distribution>,
     descriptions_rd: &DescriptionReadHandle,
 ) -> MetricFamily {
     let kind = match by_labels.values().next() {
-        Some(crate::Distribution::Summary(..)) => MetricKind::Summary,
+        Some(Distribution::Summary(..)) => MetricKind::Summary,
         _ => MetricKind::Histogram,
     };
     render_metric(name, by_labels, descriptions_rd, None, kind, render_distribution_value)
@@ -328,13 +328,11 @@ fn add_suffix_to_name(name: String, suffix: Option<&'static str>) -> String {
 
 // Takes the value by move to match the FnMut signature render_metric expects.
 #[allow(clippy::needless_pass_by_value)]
-fn render_distribution_value(distribution: crate::Distribution) -> MetricValue {
+fn render_distribution_value(distribution: Distribution) -> MetricValue {
     match &distribution {
-        crate::Distribution::Summary(summary, quantiles, sum) => {
-            render_summary(summary, quantiles, *sum)
-        }
-        crate::Distribution::Histogram(histogram) => render_classic_histogram(histogram),
-        crate::Distribution::NativeHistogram(histogram) => render_native_histogram(histogram),
+        Distribution::Summary(summary, quantiles, sum) => render_summary(summary, quantiles, *sum),
+        Distribution::Histogram(histogram) => render_classic_histogram(histogram),
+        Distribution::NativeHistogram(histogram) => render_native_histogram(histogram),
     }
 }
 
@@ -372,7 +370,7 @@ fn render_classic_histogram(histogram: &metrics_util::storage::Histogram) -> Met
     })
 }
 
-fn render_native_histogram(histogram: &crate::NativeHistogram) -> MetricValue {
+fn render_native_histogram(histogram: &NativeHistogramAccumulator) -> MetricValue {
     let (positive_spans, positive_deltas) = make_buckets(histogram.positive_buckets());
     let (negative_spans, negative_deltas) = make_buckets(histogram.negative_buckets());
     let mut native_histogram = NativeHistogram {
@@ -454,9 +452,8 @@ mod tests {
     use indexmap::IndexMap;
 
     use super::*;
-    use crate::common::Snapshot;
+    use crate::collector::{new_description_handles, Snapshot};
     use crate::distribution::Distribution;
-    use crate::recorder::new_description_handles;
 
     fn buckets(pairs: &[(i32, u64)]) -> BTreeMap<i32, u64> {
         pairs.iter().copied().collect()

@@ -677,7 +677,7 @@ impl NativeHistogramConfig {
 /// This implementation follows the Prometheus native histogram specification,
 /// using sparse representation with exponential buckets and schema-based indexing.
 #[derive(Debug)]
-pub struct NativeHistogram {
+pub(crate) struct NativeHistogram {
     config: NativeHistogramConfig,
     /// Count of observations
     count: AtomicU64,

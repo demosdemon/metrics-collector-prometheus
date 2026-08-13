@@ -37,13 +37,13 @@
 //! Using the collector is straightforward:
 //!
 //! ```no_run
-//! # use metrics_collector_prometheus::PrometheusBuilder;
+//! # use metrics_collector_prometheus::PrometheusCollectorBuilder;
 //! // First, create a builder.
 //! //
 //! // The builder can configure many aspects of the recorder, such as adjusting how
 //! // histograms will be reported, changing how long metrics can be idle before being
 //! // removed, and more.
-//! let builder = PrometheusBuilder::new();
+//! let builder = PrometheusCollectorBuilder::new();
 //!
 //! // Most users will want to "install" the recorder, which sets it as the global
 //! // recorder for all `metrics` calls, and hands back a handle that can be used to
@@ -53,7 +53,7 @@
 //! // Maybe you have a more complicated setup and want to combine recorders, or want
 //! // to control exactly when and how the global recorder gets installed.. no problem!
 //! // You can build the recorder directly and do with it as you please:
-//! # let builder = PrometheusBuilder::new();
+//! # let builder = PrometheusCollectorBuilder::new();
 //! let recorder = builder.build();
 //! ```
 //!
@@ -61,8 +61,8 @@
 //!
 //! This crate performs no maintenance on your behalf: it spawns no background thread or asynchronous task of its
 //! own. Some internal data structures, such as histogram buckets, can grow over time and consume a large amount of
-//! memory if never pruned. Callers are responsible for keeping a handle to the recorder ([`PrometheusHandle`]) and
-//! calling the [`run_upkeep`][PrometheusHandle::run_upkeep] method at a regular interval to perform this
+//! memory if never pruned. Callers are responsible for keeping a handle to the recorder ([`CollectorHandle`]) and
+//! calling the [`run_upkeep`][CollectorHandle::run_upkeep] method at a regular interval to perform this
 //! maintenance.
 //!
 //! [metrics]: https://docs.rs/metrics/latest/metrics/
@@ -74,23 +74,18 @@
 #![allow(clippy::module_name_repetitions)]
 #![deny(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg), deny(rustdoc::broken_intra_doc_links))]
-mod common;
-pub use self::common::{BuildError, LabelSet, Matcher};
-
-mod distribution;
-pub use distribution::{Distribution, DistributionBuilder};
-
-mod native_histogram;
-pub use native_histogram::{NativeHistogram, NativeHistogramConfig};
-
 mod builder;
-pub use self::builder::PrometheusBuilder;
-
+mod collector;
+mod distribution;
+mod error;
+mod matcher;
+mod native_histogram;
 pub mod naming;
-mod recorder;
-
 mod registry;
+pub mod snapshot;
 
-pub mod render;
-
-pub use self::recorder::{PrometheusHandle, PrometheusRecorder};
+pub use self::builder::PrometheusCollectorBuilder;
+pub use self::collector::{CollectorHandle, PrometheusCollector};
+pub use self::error::BuildError;
+pub use self::matcher::Matcher;
+pub use self::native_histogram::NativeHistogramConfig;
