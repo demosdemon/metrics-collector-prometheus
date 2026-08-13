@@ -87,8 +87,6 @@ mod builder;
 pub use self::builder::PrometheusBuilder;
 
 pub mod formatting;
-#[cfg(feature = "protobuf")]
-pub mod protobuf;
 mod recorder;
 
 mod registry;

@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 use std::io;
-#[cfg(feature = "protobuf")]
-use std::io::Write;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError, RwLock};
@@ -441,27 +439,6 @@ impl PrometheusHandle {
     /// Writing to the provided output fails.
     pub fn render_to_write(&self, output: &mut impl io::Write) -> io::Result<()> {
         self.inner.render_to_write(output)
-    }
-
-    /// Takes a snapshot of the metrics held by the recorder and generates a payload conforming to
-    /// the Prometheus protobuf format.
-    #[cfg(feature = "protobuf")]
-    pub fn render_protobuf(&self) -> Vec<u8> {
-        crate::protobuf::render_protobuf(self.inner.render_snapshot_and_descriptions())
-    }
-
-    /// Takes a snapshot of the metrics held by the recorder and writes a payload conforming to
-    /// the Prometheus protobuf format into the provided writer.
-    ///
-    /// # Errors
-    ///
-    /// Writing to the provided output fails.
-    #[cfg(feature = "protobuf")]
-    pub fn render_protobuf_to_write<W: Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        crate::protobuf::render_protobuf_to_write(
-            writer,
-            self.inner.render_snapshot_and_descriptions(),
-        )
     }
 
     /// Performs upkeeping operations to ensure metrics held by recorder are up-to-date and do not

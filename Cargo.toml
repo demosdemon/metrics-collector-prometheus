@@ -21,7 +21,6 @@ keywords = ["metrics", "telemetry", "prometheus"]
 
 [features]
 default = []
-protobuf = ["mime", "prost", "prost-types", "prost-build"]
 
 [dependencies]
 evmap = { version = "11", default-features = false }
@@ -35,17 +34,9 @@ metrics-util = { version = "^0.20", default-features = false, features = [
 quanta = { version = "0.12", default-features = false }
 thiserror = { version = "2", default-features = false }
 
-# Optional — protobuf, removed in Task 4.
-mime = { version = "0.3", optional = true }
-prost = { version = "0.14", default-features = false, features = ["derive"], optional = true }
-prost-types = { version = "0.14", default-features = false, optional = true }
-
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
 rand = { version = "0.9", default-features = false, features = ["thread_rng"] }
-
-[build-dependencies]
-prost-build = { version = "0.14", default-features = false, optional = true }
 
 [package.metadata.docs.rs]
 all-features = true
