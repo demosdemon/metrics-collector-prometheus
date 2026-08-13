@@ -527,6 +527,12 @@ mod tests {
             ("basic_counter", None, true, &prom, "basic_counter_total"),
             // The case that bites: the unit is inserted BEFORE the suffix.
             ("http_request", Some(Unit::Seconds), true, &prom, "http_request_seconds_total"),
+            // The KNOWN_SUFFIXES branch: the raw name ALREADY ends in a known suffix,
+            // so the unit is spliced in before it rather than appended.
+            ("foo_total", Some(Unit::Bytes), true, &prom, "foo_bytes_total"),
+            // Same branch, idempotent sub-case: the unit is already present before
+            // the existing suffix, so nothing is inserted.
+            ("foo_bytes_total", Some(Unit::Bytes), true, &prom, "foo_bytes_total"),
             // Idempotent when the suffix is already present.
             ("requests_total", None, true, &prom, "requests_total"),
             // Idempotent when the unit is already present.
