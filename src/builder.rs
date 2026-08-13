@@ -634,21 +634,38 @@ mod tests {
         let handle = recorder.handle();
 
         let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 3, "expected counter, gauge, and histogram, got {families:?}");
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
+        assert_eq!(
+            find_family(&families, "basic_histogram").metrics.len(),
+            1,
+            "expected exactly one basic_histogram variant"
+        );
 
         mock.increment(Duration::from_secs(9));
         let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 3, "expected counter, gauge, and histogram, got {families:?}");
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
+        assert_eq!(
+            find_family(&families, "basic_histogram").metrics.len(),
+            1,
+            "expected exactly one basic_histogram variant"
+        );
 
         let key = Key::from_parts("basic_histogram", vec![Label::new("type", "special")]);
         let histo2 = recorder.register_histogram(&key, &METADATA);
         histo2.record(2.0);
 
         let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(
+            families.len(),
+            3,
+            "expected counter, gauge, and histogram (still one family), got {families:?}"
+        );
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
@@ -659,6 +676,11 @@ mod tests {
             1,
             2.0,
             &[(0.0, 2.0), (1.0, 2.0)],
+        );
+        assert_eq!(
+            find_family(&families, "basic_histogram").metrics.len(),
+            2,
+            "expected exactly the default and type=special variants, no more"
         );
 
         mock.increment(Duration::from_secs(2));
