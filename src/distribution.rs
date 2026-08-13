@@ -197,7 +197,7 @@ struct Bucket {
 
 /// A `RollingSummary` manages a list of [Summary] so that old results can be expired.
 #[derive(Clone, Debug)]
-pub struct RollingSummary {
+pub(crate) struct RollingSummary {
     // Buckets are ordered with the latest buckets first.  The buckets are kept in alignment based
     // on the instant of the first added bucket and the bucket_duration.  There may be gaps in the
     // bucket list.
@@ -316,14 +316,6 @@ impl RollingSummary {
         acc
     }
 
-    /// Whether or not this summary is empty.
-    // Only called from this module's own tests now that `Distribution` (and thus the enum variant
-    // embedding `RollingSummary`) is `pub(crate)` rather than the exporter's public API surface.
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.count() == 0
-    }
-
     /// Gets the totoal number of samples this summary has seen so far.
     pub fn count(&self) -> usize {
         self.count
@@ -347,7 +339,7 @@ mod tests {
 
         assert_eq!(0, summary.buckets().len());
         assert_eq!(0, summary.count());
-        assert!(summary.is_empty());
+        assert_eq!(summary.count(), 0);
     }
 
     #[test]
@@ -399,7 +391,7 @@ mod tests {
 
         assert_eq!(1, summary.buckets().len());
         assert_eq!(1, summary.count());
-        assert!(!summary.is_empty());
+        assert!(summary.count() != 0);
     }
 
     #[test]
@@ -449,7 +441,7 @@ mod tests {
         // Make sure the value got added.
         assert_eq!(1, summary.buckets().len());
         assert_eq!(1, summary.count());
-        assert!(!summary.is_empty());
+        assert!(summary.count() != 0);
 
         // Our first bucket is now marked as begin=4/width=5, so make sure that if we add a version
         // with now=3, the count goes up but it's not actually added.
@@ -459,6 +451,6 @@ mod tests {
 
         assert_eq!(1, summary.buckets().len());
         assert_eq!(2, summary.count());
-        assert!(!summary.is_empty());
+        assert!(summary.count() != 0);
     }
 }

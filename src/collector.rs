@@ -29,14 +29,6 @@ impl LabelSet {
         });
         Self { labels: labels.into_iter().collect() }
     }
-
-    /// Returns `true` if the label set is empty.
-    // Not called anywhere in-crate now that `LabelSet` is `pub(crate)` rather than the exporter's
-    // public API surface. Kept for parity with the rest of the type's small API.
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.labels.is_empty()
-    }
 }
 
 #[derive(Debug)]
