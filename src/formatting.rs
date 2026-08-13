@@ -6,6 +6,50 @@ use metrics::Unit;
 
 use crate::common::LabelSet;
 
+/// Controls how [`exposition_name`] decorates a raw metric name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NamingOptions {
+    /// Suffix appended to counter families when absent, e.g. `Some("total")`.
+    pub counter_suffix: Option<&'static str>,
+    /// Whether a registered unit contributes a suffix to the name.
+    pub enable_unit_suffix: bool,
+}
+
+impl NamingOptions {
+    /// Prometheus conventions: `_total` on counters, unit suffixes enabled.
+    pub fn prometheus() -> Self {
+        Self { counter_suffix: Some("total"), enable_unit_suffix: true }
+    }
+}
+
+impl Default for NamingOptions {
+    /// Decorates nothing, so a caller who has not considered naming gets the
+    /// raw name back rather than a silently modified one.
+    fn default() -> Self {
+        Self { counter_suffix: None, enable_unit_suffix: false }
+    }
+}
+
+/// Applies Prometheus naming conventions to a raw, already-sanitized name.
+pub fn exposition_name(
+    raw: &str,
+    unit: Option<Unit>,
+    kind_is_counter: bool,
+    opts: &NamingOptions,
+) -> String {
+    let mut buffer = String::from(raw);
+    if let (true, Some(unit)) = (opts.enable_unit_suffix, unit) {
+        add_unit_if_missing(&mut buffer, unit);
+    }
+    if kind_is_counter {
+        if let Some(suffix) = opts.counter_suffix {
+            add_suffix_if_missing(&mut buffer, suffix);
+        }
+    }
+    buffer
+}
+
 /// Writes a help (description) line in the Prometheus [exposition format].
 ///
 /// [exposition format]: https://github.com/prometheus/docs/blob/main/content/docs/instrumenting/exposition_formats.md#text-format-details
@@ -280,9 +324,9 @@ fn valid_label_key_character(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::formatting::{
-        sanitize_description, sanitize_label_key, sanitize_label_value, sanitize_metric_name,
-        valid_label_key_character, valid_label_key_start_character, valid_metric_name_character,
-        valid_metric_name_start_character,
+        exposition_name, sanitize_description, sanitize_label_key, sanitize_label_value,
+        sanitize_metric_name, valid_label_key_character, valid_label_key_start_character,
+        valid_metric_name_character, valid_metric_name_start_character, NamingOptions,
     };
     use proptest::prelude::*;
 
@@ -465,6 +509,48 @@ mod tests {
                     }
                 });
             assert!(!contained_unescaped_chars, "invalid or missing escape detected");
+        }
+    }
+
+    #[test]
+    fn exposition_name_table() {
+        use metrics::Unit;
+
+        let prom = NamingOptions::prometheus();
+        let bare = NamingOptions::default();
+
+        // (raw, unit, is_counter, opts, expected)
+        let cases: &[(&str, Option<Unit>, bool, &NamingOptions, &str)] = &[
+            // Default decorates nothing.
+            ("http_request", Some(Unit::Seconds), true, &bare, "http_request"),
+            // Counter suffix only, no unit registered.
+            ("basic_counter", None, true, &prom, "basic_counter_total"),
+            // The case that bites: the unit is inserted BEFORE the suffix.
+            ("http_request", Some(Unit::Seconds), true, &prom, "http_request_seconds_total"),
+            // Idempotent when the suffix is already present.
+            ("requests_total", None, true, &prom, "requests_total"),
+            // Idempotent when the unit is already present.
+            ("mem_used_bytes", Some(Unit::Bytes), false, &prom, "mem_used_bytes"),
+            // Unit::Count contributes no suffix.
+            ("items", Some(Unit::Count), true, &prom, "items_total"),
+            // Gauges take the unit but never the counter suffix.
+            ("mem_used", Some(Unit::Bytes), false, &prom, "mem_used_bytes"),
+            // Unit suffix disabled independently of the counter suffix.
+            (
+                "http_request",
+                Some(Unit::Seconds),
+                true,
+                &NamingOptions { counter_suffix: Some("total"), enable_unit_suffix: false },
+                "http_request_total",
+            ),
+        ];
+
+        for (raw, unit, is_counter, opts, expected) in cases {
+            assert_eq!(
+                exposition_name(raw, *unit, *is_counter, opts),
+                *expected,
+                "raw={raw:?} unit={unit:?} is_counter={is_counter}"
+            );
         }
     }
 }
