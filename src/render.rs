@@ -552,6 +552,61 @@ mod tests {
     }
 
     #[test]
+    fn native_histogram_empty_yields_single_noop_span() {
+        // zero_threshold: 0.0, matching the deleted protobuf test's premise that
+        // an empty native histogram must still carry a single no-op span rather
+        // than an empty span list, mirroring the Go implementation.
+        let config = crate::native_histogram::NativeHistogramConfig::new(2.0, 160, 0.0).unwrap();
+        let dist = Distribution::new_native_histogram(config);
+
+        match render_distribution_value(dist) {
+            MetricValue::NativeHistogram(hist) => {
+                assert_eq!(hist.sample_count, 0);
+                assert_eq!(hist.zero_count, 0);
+                assert_eq!(
+                    hist.positive_spans.len(),
+                    1,
+                    "empty histogram must carry the no-op span, not an empty span list"
+                );
+                assert_eq!(hist.positive_spans[0].offset, 0);
+                assert_eq!(hist.positive_spans[0].length, 0);
+                assert!(hist.negative_spans.is_empty());
+            }
+            other => panic!("expected NativeHistogram, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn native_histogram_populated_produces_spans_deltas_and_totals() {
+        let config = crate::native_histogram::NativeHistogramConfig::new(2.0, 160, 0.001).unwrap();
+        let mut dist = Distribution::new_native_histogram(config);
+        let now = quanta::Instant::now();
+        dist.record_samples(&[(1.0, now), (2.0, now), (-1.0, now)]);
+
+        match render_distribution_value(dist) {
+            MetricValue::NativeHistogram(hist) => {
+                assert_eq!(hist.sample_count, 3);
+                assert!(
+                    (hist.sample_sum - 2.0).abs() < f64::EPSILON,
+                    "1.0 + 2.0 + (-1.0) == 2.0, got {}",
+                    hist.sample_sum
+                );
+                assert!(
+                    !hist.positive_spans.is_empty(),
+                    "positive observations must produce positive spans"
+                );
+                assert!(!hist.positive_deltas.is_empty());
+                assert!(
+                    !hist.negative_spans.is_empty(),
+                    "negative observation must produce negative spans"
+                );
+                assert!(!hist.negative_deltas.is_empty());
+            }
+            other => panic!("expected NativeHistogram, got {:?}", other),
+        }
+    }
+
+    #[test]
     fn rendered_metrics_yields_counters_then_gauges_then_distributions() {
         let mut counters = HashMap::new();
         counters.insert("c".to_string(), {
