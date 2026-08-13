@@ -184,6 +184,17 @@ impl DistributionBuilder {
 
         "summary"
     }
+
+    /// The Prometheus metric kind configured for `name`.
+    ///
+    /// Read from configuration rather than inferred from collected data, so an
+    /// empty family still reports the correct kind.
+    pub(crate) fn get_metric_kind(&self, name: &str) -> crate::snapshot::MetricKind {
+        match self.get_distribution_type(name) {
+            "summary" => crate::snapshot::MetricKind::Summary,
+            _ => crate::snapshot::MetricKind::Histogram,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -330,6 +341,8 @@ mod tests {
 
     use quanta::Clock;
 
+    use crate::snapshot::MetricKind;
+
     #[test]
     fn new_rolling_summary() {
         let summary = RollingSummary::default();
@@ -449,5 +462,21 @@ mod tests {
         assert_eq!(1, summary.buckets().len());
         assert_eq!(2, summary.count());
         assert!(summary.count() != 0);
+    }
+
+    #[test]
+    fn empty_summary_family_reports_summary_kind() {
+        // A summary whose samples have all been drained still reports Summary.
+        // Peeking at the first value cannot answer this -- there is no first
+        // value. No buckets configured => summary.
+        let builder = DistributionBuilder::new(vec![], None, None, None, None, None);
+        assert_eq!(builder.get_metric_kind("anything"), MetricKind::Summary);
+    }
+
+    #[test]
+    fn bucketed_metric_reports_histogram_kind() {
+        let builder =
+            DistributionBuilder::new(vec![], None, Some(vec![1.0, 5.0]), None, None, None);
+        assert_eq!(builder.get_metric_kind("anything"), MetricKind::Histogram);
     }
 }

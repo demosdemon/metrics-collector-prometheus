@@ -10,7 +10,7 @@ use metrics_util::registry::{Recency, Registry};
 use crate::distribution::{Distribution, DistributionBuilder};
 use crate::naming::{sanitize_metric_name, NamingOptions};
 use crate::registry::GenerationalAtomicStorage;
-use crate::snapshot::{MetricKind, MetricSnapshot};
+use crate::snapshot::MetricSnapshot;
 
 /// Represents a set of labels as structured key-value pairs
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -147,12 +147,9 @@ impl Inner {
             self.get_recent_metrics(),
             &self.read_handle(),
             self.naming,
-            // Read from configuration, not from sampled data. Task 9 extracts this
-            // onto DistributionBuilder as get_metric_kind and tests it.
-            |name| match self.distribution_builder.get_distribution_type(name) {
-                "summary" => MetricKind::Summary,
-                _ => MetricKind::Histogram,
-            },
+            // Read from configuration, not from sampled data -- see
+            // DistributionBuilder::get_metric_kind for why.
+            |name| self.distribution_builder.get_metric_kind(name),
         )
     }
 
