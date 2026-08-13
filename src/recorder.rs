@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::io;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError, RwLock};
@@ -7,13 +6,10 @@ use std::sync::{Mutex, PoisonError, RwLock};
 use indexmap::IndexMap;
 use metrics::{Counter, Gauge, Histogram, Key, KeyName, Metadata, Recorder, SharedString, Unit};
 use metrics_util::registry::{Recency, Registry};
-use quanta::Instant;
 
 use crate::common::{LabelSet, Snapshot};
 use crate::distribution::{Distribution, DistributionBuilder};
-use crate::formatting::{
-    sanitize_metric_name, write_help_line, write_metric_line, write_type_line,
-};
+use crate::naming::sanitize_metric_name;
 use crate::registry::GenerationalAtomicStorage;
 
 pub(crate) type DescriptionReadHandle =
@@ -47,6 +43,11 @@ pub(crate) struct Inner {
     pub(crate) descriptions_rd: Mutex<DescriptionReadHandle>,
     pub(crate) descriptions_wr: Mutex<DescriptionWriteHandle>,
     pub global_labels: IndexMap<String, String>,
+    // No longer read anywhere: it only ever gated whether a unit was folded into a *rendered
+    // text* name, and the text renderer is gone. Kept so `PrometheusBuilder`'s deprecated
+    // `set_enable_unit_suffix` (see its own `TODO` about merging into `enable_recommended_naming`)
+    // still has a field to write into without changing its public signature in this task.
+    #[allow(dead_code)]
     pub enable_unit_suffix: bool,
     pub counter_suffix: Option<&'static str>,
 }
@@ -146,176 +147,6 @@ impl Inner {
         }
     }
 
-    fn render_to_write(&self, output: &mut impl io::Write) -> io::Result<()> {
-        let Snapshot { mut counters, mut distributions, mut gauges } = self.get_recent_metrics();
-
-        let mut intermediate = String::new();
-        self.commit_outstanding_description_writes();
-        let descriptions = self.read_handle();
-
-        for (name, mut by_labels) in counters.drain() {
-            let unit = descriptions.get_one(name.as_str()).and_then(|entry| {
-                let (desc, unit) = &*entry;
-                let unit = unit.filter(|_| self.enable_unit_suffix);
-                write_help_line(&mut intermediate, name.as_str(), unit, self.counter_suffix, desc);
-                unit
-            });
-
-            write_type_line(&mut intermediate, name.as_str(), unit, self.counter_suffix, "counter");
-
-            // A chunk is emitted here, just in case there are a large number of sets below.
-            output.write_all(intermediate.as_bytes())?;
-            intermediate.clear();
-
-            for (labels, value) in by_labels.drain() {
-                write_metric_line::<&str, u64>(
-                    &mut intermediate,
-                    &name,
-                    self.counter_suffix,
-                    &labels,
-                    None,
-                    value,
-                    unit,
-                );
-                // Each set gets its own write invocation.
-                output.write_all(intermediate.as_bytes())?;
-                intermediate.clear();
-            }
-            output.write_all(b"\n")?;
-        }
-
-        for (name, mut by_labels) in gauges.drain() {
-            let unit = descriptions.get_one(name.as_str()).and_then(|entry| {
-                let (desc, unit) = &*entry;
-                let unit = unit.filter(|_| self.enable_unit_suffix);
-                write_help_line(&mut intermediate, name.as_str(), unit, None, desc);
-                unit
-            });
-
-            write_type_line(&mut intermediate, name.as_str(), unit, None, "gauge");
-
-            // A chunk is emitted here, just in case there are a large number of sets below.
-            output.write_all(intermediate.as_bytes())?;
-            intermediate.clear();
-
-            for (labels, value) in by_labels.drain() {
-                write_metric_line::<&str, f64>(
-                    &mut intermediate,
-                    &name,
-                    None,
-                    &labels,
-                    None,
-                    value,
-                    unit,
-                );
-                // Each set gets its own write invocation.
-                output.write_all(intermediate.as_bytes())?;
-                intermediate.clear();
-            }
-            output.write_all(b"\n")?;
-        }
-
-        for (name, mut by_labels) in distributions.drain() {
-            let distribution_type = self.distribution_builder.get_distribution_type(name.as_str());
-
-            // Skip native histograms in text format - they're only supported in protobuf format
-            if distribution_type == "native_histogram" {
-                continue;
-            }
-
-            let unit = descriptions.get_one(name.as_str()).and_then(|entry| {
-                let (desc, unit) = &*entry;
-                let unit = unit.filter(|_| self.enable_unit_suffix);
-                write_help_line(&mut intermediate, name.as_str(), unit, None, desc);
-                unit
-            });
-
-            write_type_line(&mut intermediate, name.as_str(), unit, None, distribution_type);
-
-            // A chunk is emitted here, just in case there are a large number of sets below.
-            output.write_all(intermediate.as_bytes())?;
-            intermediate.clear();
-
-            for (labels, distribution) in by_labels.drain(..) {
-                let (sum, count) = match distribution {
-                    Distribution::Summary(summary, quantiles, sum) => {
-                        let snapshot = summary.snapshot(Instant::now());
-                        for quantile in quantiles.iter() {
-                            let value = snapshot.quantile(quantile.value()).unwrap_or(0.0);
-                            write_metric_line(
-                                &mut intermediate,
-                                &name,
-                                None,
-                                &labels,
-                                Some(("quantile", quantile.value())),
-                                value,
-                                unit,
-                            );
-                        }
-
-                        (sum, summary.count() as u64)
-                    }
-                    Distribution::Histogram(histogram) => {
-                        for (le, count) in histogram.buckets() {
-                            write_metric_line(
-                                &mut intermediate,
-                                &name,
-                                Some("bucket"),
-                                &labels,
-                                Some(("le", le)),
-                                count,
-                                unit,
-                            );
-                        }
-                        write_metric_line(
-                            &mut intermediate,
-                            &name,
-                            Some("bucket"),
-                            &labels,
-                            Some(("le", "+Inf")),
-                            histogram.count(),
-                            unit,
-                        );
-
-                        (histogram.sum(), histogram.count())
-                    }
-                    Distribution::NativeHistogram(_) => {
-                        // Native histograms are not supported in text format
-                        // This branch should not be reached due to the continue above
-                        continue;
-                    }
-                };
-
-                write_metric_line::<&str, f64>(
-                    &mut intermediate,
-                    &name,
-                    Some("sum"),
-                    &labels,
-                    None,
-                    sum,
-                    unit,
-                );
-                write_metric_line::<&str, u64>(
-                    &mut intermediate,
-                    &name,
-                    Some("count"),
-                    &labels,
-                    None,
-                    count,
-                    unit,
-                );
-
-                // Each set gets its own write invocation.
-                output.write_all(intermediate.as_bytes())?;
-                intermediate.clear();
-            }
-
-            output.write_all(b"\n")?;
-        }
-
-        Ok(())
-    }
-
     fn run_upkeep(&self) {
         self.drain_histograms_to_distributions();
         self.commit_outstanding_description_writes();
@@ -405,8 +236,8 @@ impl Recorder for PrometheusRecorder {
 /// Handle for accessing metrics stored via [`PrometheusRecorder`].
 ///
 /// [`PrometheusHandle`] is how callers obtain metric data from an installed [`PrometheusRecorder`]:
-/// it can render a snapshot of the current metrics as a payload conforming to the Prometheus
-/// exposition format, or as a structured representation for further processing.
+/// it renders a snapshot of the current metrics as a structured representation for the caller to
+/// consume or convert into a wire format of their choosing.
 #[derive(Clone, Debug)]
 pub struct PrometheusHandle {
     inner: Arc<Inner>,
@@ -417,28 +248,6 @@ impl PrometheusHandle {
     /// descriptions, and returns a structured representation of that data.
     pub fn render_snapshot_and_descriptions(&self) -> crate::render::RenderedMetrics {
         self.inner.render_snapshot_and_descriptions()
-    }
-
-    /// Takes a snapshot of the metrics held by the recorder and generates a payload conforming to
-    /// the Prometheus exposition format.
-    #[allow(clippy::missing_panics_doc)]
-    pub fn render(&self) -> String {
-        let mut buf = Vec::new();
-        // UNWRAP: writing to a Vec<u8> does not fail.
-        self.inner.render_to_write(&mut buf).unwrap();
-        // UNWRAP: Prometheus exposition format is always UTF-8.
-        String::from_utf8(buf).unwrap()
-    }
-
-    /// Takes a snapshot of the metrics held by the recorder and generates a payload conforming to
-    /// the Prometheus exposition format, incrementally. Use this function to emit metrics as a
-    /// stream without buffering the entire metrics export.
-    ///
-    /// # Errors
-    ///
-    /// Writing to the provided output fails.
-    pub fn render_to_write(&self, output: &mut impl io::Write) -> io::Result<()> {
-        self.inner.render_to_write(output)
     }
 
     /// Performs upkeeping operations to ensure metrics held by recorder are up-to-date and do not

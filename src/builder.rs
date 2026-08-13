@@ -325,153 +325,127 @@ mod tests {
 
     use quanta::Clock;
 
-    use metrics::{Key, KeyName, Label, Recorder, Unit};
+    use metrics::{Key, Label, Recorder};
     use metrics_util::MetricKindMask;
 
     use super::{Matcher, PrometheusBuilder};
+    use crate::render::{Bucket, LabelPair, Metric, MetricFamily, MetricKind, MetricValue};
 
     static METADATA: metrics::Metadata =
         metrics::Metadata::new(module_path!(), metrics::Level::INFO, Some(module_path!()));
 
-    #[test]
-    fn test_render() {
-        let recorder = PrometheusBuilder::new().set_quantiles(&[0.0, 1.0]).unwrap().build();
-
-        let key = Key::from_name("basic_counter");
-        let counter1 = recorder.register_counter(&key, &METADATA);
-        counter1.increment(42);
-
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected_counter = "# TYPE basic_counter counter\nbasic_counter 42\n\n";
-
-        assert_eq!(rendered, expected_counter);
-
-        let labels = vec![Label::new("wutang", "forever")];
-        let key = Key::from_parts("basic_gauge", labels);
-        let gauge1 = recorder.register_gauge(&key, &METADATA);
-        gauge1.set(-3.14);
-        let rendered = handle.render();
-        let expected_gauge = format!(
-            "{expected_counter}# TYPE basic_gauge gauge\nbasic_gauge{{wutang=\"forever\"}} -3.14\n\n",
-        );
-
-        assert_eq!(rendered, expected_gauge);
-
-        let key = Key::from_name("basic_histogram");
-        let histogram1 = recorder.register_histogram(&key, &METADATA);
-        histogram1.record(12.0);
-        let rendered = handle.render();
-
-        let histogram_data = concat!(
-            "# TYPE basic_histogram summary\n",
-            "basic_histogram{quantile=\"0\"} 12\n",
-            "basic_histogram{quantile=\"1\"} 12\n",
-            "basic_histogram_sum 12\n",
-            "basic_histogram_count 1\n",
-            "\n"
-        );
-        let expected_histogram = format!("{expected_gauge}{histogram_data}");
-
-        assert_eq!(rendered, expected_histogram);
+    /// Finds the family with the given name, panicking (with the full list of
+    /// family names) if it is not present in the snapshot.
+    fn find_family<'a>(families: &'a [MetricFamily], name: &str) -> &'a MetricFamily {
+        families.iter().find(|f| f.name == name).unwrap_or_else(|| {
+            let names: Vec<_> = families.iter().map(|f| f.name.as_str()).collect();
+            panic!("missing family {:?}; present families: {:?}", name, names)
+        })
     }
 
-    #[test]
-    fn test_render_recommended_naming_no_unit_or_description() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
-
-        let key = Key::from_name("basic_counter");
-        let counter = recorder.register_counter(&key, &METADATA);
-        counter.increment(42);
-
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = "# TYPE basic_counter_total counter\nbasic_counter_total 42\n\n";
-
-        assert_eq!(rendered, expected);
+    /// Returns `true` when `labels` contains exactly the key/value pairs in
+    /// `expected`, ignoring order.
+    fn labels_match(labels: &[LabelPair], expected: &[(&str, &str)]) -> bool {
+        labels.len() == expected.len()
+            && expected
+                .iter()
+                .all(|(k, v)| labels.iter().any(|pair| pair.label == *k && pair.value == *v))
     }
 
-    #[test]
-    fn test_render_recommended_naming_with_unit_and_description() {
-        // Note: we need to create a new recorder, as the render order is not deterministic
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
-
-        let key_name = KeyName::from_const_str("counter_with_unit");
-        let key = Key::from_name(key_name.clone());
-        recorder.describe_counter(key_name, Some(Unit::Bytes), "A counter with a unit".into());
-        let counter = recorder.register_counter(&key, &METADATA);
-        counter.increment(42);
-
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected: &'static str = concat!(
-            "# HELP counter_with_unit_bytes_total A counter with a unit\n",
-            "# TYPE counter_with_unit_bytes_total counter\n",
-            "counter_with_unit_bytes_total 42\n",
-            "\n",
-        );
-        assert_eq!(rendered, expected);
+    /// Finds the metric within `family` whose label set matches `expected_labels` exactly.
+    fn find_metric<'a>(family: &'a MetricFamily, expected_labels: &[(&str, &str)]) -> &'a Metric {
+        family.metrics.iter().find(|m| labels_match(&m.labels, expected_labels)).unwrap_or_else(
+            || panic!("no metric in family {:?} with labels {expected_labels:?}", family.name),
+        )
     }
 
-    #[test]
-    fn test_render_recommended_naming_manual_total_suffix_with_unit() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
-        let key_name = KeyName::from_const_str("foo_total");
-        let key = Key::from_name(key_name.clone());
-        recorder.describe_counter(key_name, Some(Unit::Bytes), "Some help".into());
-        let counter = recorder.register_counter(&key, &METADATA);
-        counter.increment(42);
-
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# HELP foo_bytes_total Some help\n",
-            "# TYPE foo_bytes_total counter\n",
-            "foo_bytes_total 42\n",
-            "\n",
+    fn assert_counter(families: &[MetricFamily], name: &str, labels: &[(&str, &str)], expected: u64) {
+        let family = find_family(families, name);
+        assert_eq!(family.kind, MetricKind::Counter);
+        let metric = find_metric(family, labels);
+        assert!(
+            matches!(metric.value, MetricValue::Counter(v) if v == expected),
+            "expected Counter({expected}) for {name}, got {:?}",
+            metric.value
         );
-        assert_eq!(rendered, expected);
     }
 
-    #[test]
-    fn test_render_recommended_naming_manual_counter_suffixes() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
-        let key_name = KeyName::from_const_str("foo_bytes_total");
-        let key = Key::from_name(key_name.clone());
-        recorder.describe_counter(key_name, Some(Unit::Bytes), "Some help".into());
-        let counter = recorder.register_counter(&key, &METADATA);
-        counter.increment(42);
-
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# HELP foo_bytes_total Some help\n",
-            "# TYPE foo_bytes_total counter\n",
-            "foo_bytes_total 42\n",
-            "\n",
-        );
-        assert_eq!(rendered, expected);
+    fn assert_gauge(families: &[MetricFamily], name: &str, labels: &[(&str, &str)], expected: f64) {
+        let family = find_family(families, name);
+        assert_eq!(family.kind, MetricKind::Gauge);
+        let metric = find_metric(family, labels);
+        match metric.value {
+            MetricValue::Gauge(value) => assert!(
+                (value - expected).abs() < f64::EPSILON,
+                "expected Gauge({}) for {}, got Gauge({})",
+                expected,
+                name,
+                value
+            ),
+            ref other => panic!("expected Gauge for {}, got {:?}", name, other),
+        }
     }
 
-    #[test]
-    fn test_render_recommended_naming_gauge_with_unit_in_name() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
+    fn assert_summary(
+        families: &[MetricFamily],
+        name: &str,
+        labels: &[(&str, &str)],
+        expected_count: u64,
+        expected_sum: f64,
+        expected_quantiles: &[(f64, f64)],
+    ) {
+        let family = find_family(families, name);
+        assert_eq!(family.kind, MetricKind::Summary);
+        let metric = find_metric(family, labels);
+        match &metric.value {
+            MetricValue::Summary(summary) => {
+                assert_eq!(summary.sample_count, expected_count);
+                assert!((summary.sample_sum - expected_sum).abs() < f64::EPSILON);
+                assert_eq!(summary.quantiles.len(), expected_quantiles.len());
+                for (actual, (expected_quantile, expected_value)) in
+                    summary.quantiles.iter().zip(expected_quantiles)
+                {
+                    assert!((actual.quantile - expected_quantile).abs() < f64::EPSILON);
+                    assert!((actual.value - expected_value).abs() < f64::EPSILON);
+                }
+            }
+            other => panic!("expected Summary for {}, got {:?}", name, other),
+        }
+    }
 
-        let key_name = KeyName::from_const_str("gauge_with_unit_bytes");
-        let key = Key::from_name(key_name.clone());
-        recorder.describe_gauge(key_name, Some(Unit::Bytes), "A gauge with a unit".into());
-        let gauge = recorder.register_gauge(&key, &METADATA);
-        gauge.set(42.0);
+    /// Asserts that `family`'s single metric is a classic histogram whose buckets, sum, and count
+    /// match. `expected_buckets` pairs an upper bound (use `f64::INFINITY` for the final bucket)
+    /// with its cumulative count.
+    fn assert_classic_histogram(
+        families: &[MetricFamily],
+        name: &str,
+        expected_buckets: &[(f64, u64)],
+        expected_sum: f64,
+        expected_count: u64,
+    ) {
+        let family = find_family(families, name);
+        assert_eq!(family.kind, MetricKind::Histogram);
+        assert_eq!(family.metrics.len(), 1);
+        match &family.metrics[0].value {
+            MetricValue::ClassicHistogram(histogram) => {
+                assert_eq!(histogram.sample_count, expected_count);
+                assert!((histogram.sample_sum - expected_sum).abs() < f64::EPSILON);
+                assert_bucket_bounds(&histogram.buckets, expected_buckets);
+            }
+            other => panic!("expected ClassicHistogram for {}, got {:?}", name, other),
+        }
+    }
 
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# HELP gauge_with_unit_bytes A gauge with a unit\n",
-            "# TYPE gauge_with_unit_bytes gauge\n",
-            "gauge_with_unit_bytes 42\n",
-            "\n",
-        );
-        assert_eq!(rendered, expected);
+    fn assert_bucket_bounds(actual: &[Bucket], expected: &[(f64, u64)]) {
+        assert_eq!(actual.len(), expected.len());
+        for (bucket, (expected_bound, expected_count)) in actual.iter().zip(expected) {
+            assert_eq!(bucket.cumulative_count, *expected_count);
+            if expected_bound.is_infinite() {
+                assert!(bucket.upper_bound.is_infinite());
+            } else {
+                assert!((bucket.upper_bound - expected_bound).abs() < f64::EPSILON);
+            }
+        }
     }
 
     #[test]
@@ -514,53 +488,37 @@ mod tests {
         let default_key_histo = recorder.register_histogram(&default_key, &METADATA);
         default_key_histo.record(DEFAULT_VALUES[2] + 1.0);
 
-        let full_data = concat!(
-            "# TYPE metrics_testing_foo histogram\n",
-            "metrics_testing_foo_bucket{le=\"25\"} 1\n",
-            "metrics_testing_foo_bucket{le=\"115\"} 1\n",
-            "metrics_testing_foo_bucket{le=\"1015\"} 1\n",
-            "metrics_testing_foo_bucket{le=\"+Inf\"} 1\n",
-            "metrics_testing_foo_sum 25\n",
-            "metrics_testing_foo_count 1\n",
-        );
-
-        let prefix_data = concat!(
-            "# TYPE metrics_testing_bar histogram\n",
-            "metrics_testing_bar_bucket{le=\"15\"} 0\n",
-            "metrics_testing_bar_bucket{le=\"105\"} 1\n",
-            "metrics_testing_bar_bucket{le=\"1005\"} 1\n",
-            "metrics_testing_bar_bucket{le=\"+Inf\"} 1\n",
-            "metrics_testing_bar_sum 105\n",
-            "metrics_testing_bar_count 1\n",
-        );
-
-        let suffix_data = concat!(
-            "# TYPE metrics_testin_foo histogram\n",
-            "metrics_testin_foo_bucket{le=\"20\"} 0\n",
-            "metrics_testin_foo_bucket{le=\"110\"} 0\n",
-            "metrics_testin_foo_bucket{le=\"1010\"} 1\n",
-            "metrics_testin_foo_bucket{le=\"+Inf\"} 1\n",
-            "metrics_testin_foo_sum 1010\n",
-            "metrics_testin_foo_count 1\n",
-        );
-
-        let default_data = concat!(
-            "# TYPE metrics_wee histogram\n",
-            "metrics_wee_bucket{le=\"10\"} 0\n",
-            "metrics_wee_bucket{le=\"100\"} 0\n",
-            "metrics_wee_bucket{le=\"1000\"} 0\n",
-            "metrics_wee_bucket{le=\"+Inf\"} 1\n",
-            "metrics_wee_sum 1001\n",
-            "metrics_wee_count 1\n",
-        );
-
         let handle = recorder.handle();
-        let rendered = handle.render();
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
 
-        assert!(rendered.contains(full_data));
-        assert!(rendered.contains(prefix_data));
-        assert!(rendered.contains(suffix_data));
-        assert!(rendered.contains(default_data));
+        assert_classic_histogram(
+            &families,
+            "metrics_testing_foo",
+            &[(25.0, 1), (115.0, 1), (1015.0, 1), (f64::INFINITY, 1)],
+            25.0,
+            1,
+        );
+        assert_classic_histogram(
+            &families,
+            "metrics_testing_bar",
+            &[(15.0, 0), (105.0, 1), (1005.0, 1), (f64::INFINITY, 1)],
+            105.0,
+            1,
+        );
+        assert_classic_histogram(
+            &families,
+            "metrics_testin_foo",
+            &[(20.0, 0), (110.0, 0), (1010.0, 1), (f64::INFINITY, 1)],
+            1010.0,
+            1,
+        );
+        assert_classic_histogram(
+            &families,
+            "metrics_wee",
+            &[(10.0, 0), (100.0, 0), (1000.0, 0), (f64::INFINITY, 1)],
+            1001.0,
+            1,
+        );
     }
 
     #[test]
@@ -586,28 +544,23 @@ mod tests {
         histo1.record(1.0);
 
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# TYPE basic_counter counter\n",
-            "basic_counter 42\n\n",
-            "# TYPE basic_gauge gauge\n",
-            "basic_gauge -3.14\n\n",
-            "# TYPE basic_histogram summary\n",
-            "basic_histogram{quantile=\"0\"} 1\n",
-            "basic_histogram{quantile=\"1\"} 1\n",
-            "basic_histogram_sum 1\n",
-            "basic_histogram_count 1\n\n",
-        );
 
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 3);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(9));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 3);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(2));
-        let rendered = handle.render();
-        assert_eq!(rendered, "");
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert!(families.is_empty(), "expected all metrics to have expired, got {:?}", families);
     }
 
     #[test]
@@ -636,30 +589,24 @@ mod tests {
         histo1.record(1.0);
 
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# TYPE basic_counter counter\n",
-            "basic_counter 42\n\n",
-            "# TYPE basic_gauge gauge\n",
-            "basic_gauge -3.14\n\n",
-            "# TYPE basic_histogram summary\n",
-            "basic_histogram{quantile=\"0\"} 1\n",
-            "basic_histogram{quantile=\"1\"} 1\n",
-            "basic_histogram_sum 1\n",
-            "basic_histogram_count 1\n\n",
-        );
 
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 3);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(9));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 3);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(2));
-        let rendered = handle.render();
-
-        let expected = "# TYPE basic_gauge gauge\nbasic_gauge -3.14\n\n";
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 1, "expected only the gauge to survive, got {families:?}");
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
     }
 
     #[test]
@@ -685,58 +632,50 @@ mod tests {
         histo1.record(1.0);
 
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# TYPE basic_counter counter\n",
-            "basic_counter 42\n\n",
-            "# TYPE basic_gauge gauge\n",
-            "basic_gauge -3.14\n\n",
-            "# TYPE basic_histogram summary\n",
-            "basic_histogram{quantile=\"0\"} 1\n",
-            "basic_histogram{quantile=\"1\"} 1\n",
-            "basic_histogram_sum 1\n",
-            "basic_histogram_count 1\n\n",
-        );
 
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(9));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         let key = Key::from_parts("basic_histogram", vec![Label::new("type", "special")]);
         let histo2 = recorder.register_histogram(&key, &METADATA);
         histo2.record(2.0);
 
-        let expected_second = concat!(
-            "# TYPE basic_counter counter\n",
-            "basic_counter 42\n\n",
-            "# TYPE basic_gauge gauge\n",
-            "basic_gauge -3.14\n\n",
-            "# TYPE basic_histogram summary\n",
-            "basic_histogram{quantile=\"0\"} 1\n",
-            "basic_histogram{quantile=\"1\"} 1\n",
-            "basic_histogram_sum 1\n",
-            "basic_histogram_count 1\n",
-            "basic_histogram{type=\"special\",quantile=\"0\"} 2\n",
-            "basic_histogram{type=\"special\",quantile=\"1\"} 2\n",
-            "basic_histogram_sum{type=\"special\"} 2\n",
-            "basic_histogram_count{type=\"special\"} 1\n\n",
-        );
-        let rendered = handle.render();
-        assert_eq!(rendered, expected_second);
-
-        let expected_after = concat!(
-            "# TYPE basic_histogram summary\n",
-            "basic_histogram{type=\"special\",quantile=\"0\"} 2\n",
-            "basic_histogram{type=\"special\",quantile=\"1\"} 2\n",
-            "basic_histogram_sum{type=\"special\"} 2\n",
-            "basic_histogram_count{type=\"special\"} 1\n\n",
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
+        assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
+        assert_summary(
+            &families,
+            "basic_histogram",
+            &[("type", "special")],
+            1,
+            2.0,
+            &[(0.0, 2.0), (1.0, 2.0)],
         );
 
         mock.increment(Duration::from_secs(2));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected_after);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(
+            families.len(),
+            1,
+            "expected only the special-labeled histogram to survive, got {families:?}"
+        );
+        assert_summary(
+            &families,
+            "basic_histogram",
+            &[("type", "special")],
+            1,
+            2.0,
+            &[(0.0, 2.0), (1.0, 2.0)],
+        );
     }
 
     #[test]
@@ -756,36 +695,29 @@ mod tests {
         gauge1.set(-3.14);
 
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!(
-            "# TYPE basic_counter counter\n",
-            "basic_counter 42\n\n",
-            "# TYPE basic_gauge gauge\n",
-            "basic_gauge -3.14\n\n",
-        );
 
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 2);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
 
         mock.increment(Duration::from_secs(9));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 2);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
 
-        let expected_second = concat!(
-            "# TYPE basic_counter counter\n",
-            "basic_counter 42\n\n",
-            "# TYPE basic_gauge gauge\n",
-            "basic_gauge -3.14\n\n",
-        );
-        let rendered = handle.render();
-        assert_eq!(rendered, expected_second);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 2);
+        assert_counter(&families, "basic_counter", &[], 42);
+        assert_gauge(&families, "basic_gauge", &[], -3.14);
 
         counter1.increment(1);
 
-        let expected_after = concat!("# TYPE basic_counter counter\n", "basic_counter 43\n\n",);
-
         mock.increment(Duration::from_secs(2));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected_after);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 1, "expected only the counter to survive, got {families:?}");
+        assert_counter(&families, "basic_counter", &[], 43);
     }
 
     #[test]
@@ -802,31 +734,27 @@ mod tests {
 
         // First render, which starts tracking the counter in the recency state.
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected = concat!("# TYPE basic_counter counter\n", "basic_counter 42\n\n",);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_counter(&families, "basic_counter", &[], 42);
 
-        assert_eq!(rendered, expected);
-
-        // Now go forward by 9 seconds, which is close but still right unfer the idle timeout.
+        // Now go forward by 9 seconds, which is close but still right under the idle timeout.
         mock.increment(Duration::from_secs(9));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_counter(&families, "basic_counter", &[], 42);
 
         // Now increment the counter and advance time by two seconds: this pushes it over the idle
         // timeout threshold, but it should not be removed since it has been updated.
         counter1.increment(1);
 
-        let expected_after = concat!("# TYPE basic_counter counter\n", "basic_counter 43\n\n",);
-
         mock.increment(Duration::from_secs(2));
-        let rendered = handle.render();
-        assert_eq!(rendered, expected_after);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_counter(&families, "basic_counter", &[], 43);
 
         // Now advance by 11 seconds, right past the idle timeout threshold.  We've made no further
         // updates to the counter so it should be properly removed this time.
         mock.increment(Duration::from_secs(11));
-        let rendered = handle.render();
-        assert_eq!(rendered, "");
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert!(families.is_empty(), "expected the counter to have expired, got {:?}", families);
     }
 
     #[test]
@@ -840,10 +768,9 @@ mod tests {
         counter1.increment(42);
 
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected_counter = "# TYPE basic_counter counter\nbasic_counter{foo=\"bar\"} 42\n\n";
-
-        assert_eq!(rendered, expected_counter);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 1);
+        assert_counter(&families, "basic_counter", &[("foo", "bar")], 42);
     }
 
     #[test]
@@ -856,27 +783,8 @@ mod tests {
         counter1.increment(1);
 
         let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected_counter = "# TYPE overridden counter\noverridden{foo=\"overridden\"} 1\n\n";
-
-        assert_eq!(rendered, expected_counter);
-    }
-
-    #[test]
-    pub fn test_sanitized_render() {
-        let recorder = PrometheusBuilder::new().add_global_label("foo:", "foo").build();
-
-        let key_name = KeyName::from("yee_haw:lets go");
-        let key = Key::from_name(key_name.clone())
-            .with_extra_labels(vec![Label::new("øhno", "\"yeet\nies\\\"")]);
-        recorder.describe_counter(key_name, None, "\"Simplë stuff.\nRëally.\"".into());
-        let counter1 = recorder.register_counter(&key, &METADATA);
-        counter1.increment(1);
-
-        let handle = recorder.handle();
-        let rendered = handle.render();
-        let expected_counter = "# HELP yee_haw:lets_go \"Simplë stuff.\\nRëally.\"\n# TYPE yee_haw:lets_go counter\nyee_haw:lets_go{foo_=\"foo\",_hno=\"\\\"yeet\\nies\\\"\"} 1\n\n";
-
-        assert_eq!(rendered, expected_counter);
+        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        assert_eq!(families.len(), 1);
+        assert_counter(&families, "overridden", &[("foo", "overridden")], 1);
     }
 }

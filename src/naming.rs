@@ -1,10 +1,6 @@
-//! Helpers for rendering metrics in the Prometheus exposition format.
-
-use std::fmt::Write;
+//! Sanitization and naming policy for Prometheus metric names, label keys, and label values.
 
 use metrics::Unit;
-
-use crate::common::LabelSet;
 
 /// Controls how [`exposition_name`] decorates a raw metric name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,106 +44,6 @@ pub fn exposition_name(
         }
     }
     buffer
-}
-
-/// Writes a help (description) line in the Prometheus [exposition format].
-///
-/// [exposition format]: https://github.com/prometheus/docs/blob/main/content/docs/instrumenting/exposition_formats.md#text-format-details
-pub fn write_help_line(
-    buffer: &mut String,
-    name: &str,
-    unit: Option<Unit>,
-    suffix: Option<&'static str>,
-    desc: &str,
-) {
-    buffer.push_str("# HELP ");
-    add_metric_name(buffer, name, unit, suffix);
-    buffer.push(' ');
-    let desc = sanitize_description(desc);
-    buffer.push_str(&desc);
-    buffer.push('\n');
-}
-
-/// Writes a metric type line in the Prometheus [exposition format].
-///
-/// [exposition format]: https://github.com/prometheus/docs/blob/main/content/docs/instrumenting/exposition_formats.md#text-format-details
-pub fn write_type_line(
-    buffer: &mut String,
-    name: &str,
-    unit: Option<Unit>,
-    suffix: Option<&'static str>,
-    metric_type: &str,
-) {
-    buffer.push_str("# TYPE ");
-    add_metric_name(buffer, name, unit, suffix);
-    buffer.push(' ');
-    buffer.push_str(metric_type);
-    buffer.push('\n');
-}
-
-/// Writes a metric in the Prometheus [exposition format].
-///
-/// When `suffix` is specified, it is appended to the `name`, which is useful for writing summary
-/// statistics, such as the sum or total of an aggregated histogram or aggregated summary.  Likewise,
-/// `additional_label` would typically be used to specify a data type-specific label, such as `le` for
-/// for aggregated histograms, or `quantile` for aggregated summaries.
-///
-/// [exposition format]: https://github.com/prometheus/docs/blob/main/content/docs/instrumenting/exposition_formats.md#text-format-details
-pub fn write_metric_line<T, T2>(
-    buffer: &mut String,
-    name: &str,
-    suffix: Option<&'static str>,
-    labels: &LabelSet,
-    additional_label: Option<(&'static str, T)>,
-    value: T2,
-    unit: Option<Unit>,
-) where
-    T: std::fmt::Display,
-    T2: std::fmt::Display,
-{
-    buffer.reserve(name.len() + 128);
-
-    add_metric_name(buffer, name, unit, suffix);
-
-    if !labels.is_empty() || additional_label.is_some() {
-        buffer.push('{');
-
-        let mut first = true;
-        for label in labels.to_strings() {
-            if first {
-                first = false;
-            } else {
-                buffer.push(',');
-            }
-            buffer.push_str(&label);
-        }
-
-        if let Some((name, value)) = additional_label {
-            if !first {
-                buffer.push(',');
-            }
-            let _ = write!(buffer, "{name}=\"{value}\"");
-        }
-
-        buffer.push('}');
-    }
-
-    let _ = writeln!(buffer, " {value}");
-}
-
-fn add_metric_name(
-    buffer: &mut String,
-    name: &str,
-    unit: Option<Unit>,
-    suffix: Option<&'static str>,
-) {
-    buffer.push_str(name);
-    if let Some(unit) = unit {
-        add_unit_if_missing(buffer, unit);
-    }
-    if let Some(suffix) = suffix {
-        add_suffix_if_missing(buffer, suffix);
-    }
 }
 
 /// Adds a suffix to the metric name if it is not already in the name.
@@ -323,7 +219,7 @@ fn valid_label_key_character(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::formatting::{
+    use crate::naming::{
         exposition_name, sanitize_description, sanitize_label_key, sanitize_label_value,
         sanitize_metric_name, valid_label_key_character, valid_label_key_start_character,
         valid_metric_name_character, valid_metric_name_start_character, NamingOptions,

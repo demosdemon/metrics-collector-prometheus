@@ -86,7 +86,7 @@ pub use native_histogram::{NativeHistogram, NativeHistogramConfig};
 mod builder;
 pub use self::builder::PrometheusBuilder;
 
-pub mod formatting;
+pub mod naming;
 mod recorder;
 
 mod registry;

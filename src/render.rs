@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 
 use crate::common::Snapshot;
-use crate::formatting::sanitize_metric_name;
+use crate::naming::sanitize_metric_name;
 use crate::recorder::DescriptionReadHandle;
 use crate::LabelSet;
 

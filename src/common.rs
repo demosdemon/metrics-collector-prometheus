@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::{distribution::Distribution, PrometheusRecorder};
 
-use crate::formatting::sanitize_metric_name;
+use crate::naming::sanitize_metric_name;
 use indexmap::IndexMap;
 use metrics::SetRecorderError;
 use thiserror::Error;
@@ -79,17 +79,6 @@ impl LabelSet {
     /// Returns `true` if the label set is empty.
     pub fn is_empty(&self) -> bool {
         self.labels.is_empty()
-    }
-
-    /// Returns an iterator that yields the labels in a sanitized and concatenated format.
-    pub fn to_strings(&self) -> impl Iterator<Item = String> + '_ {
-        self.labels.iter().map(|(k, v)| {
-            format!(
-                "{}=\"{}\"",
-                crate::formatting::sanitize_label_key(k),
-                crate::formatting::sanitize_label_value(v)
-            )
-        })
     }
 }
 
