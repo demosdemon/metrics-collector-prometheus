@@ -159,9 +159,6 @@ impl DistributionBuilder {
     }
 
     /// Returns the distribution type for the given metric key.
-    // Not called anywhere in-crate now that `DistributionBuilder` is `pub(crate)` rather than the
-    // exporter's public API surface. Kept for parity with the rest of the type's small API.
-    #[allow(dead_code)]
     pub fn get_distribution_type(&self, name: &str) -> &'static str {
         // Check for native histogram overrides first (highest priority)
         if let Some(ref overrides) = self.native_histogram_overrides {
