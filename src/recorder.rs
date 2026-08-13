@@ -406,10 +406,9 @@ impl Recorder for PrometheusRecorder {
 
 /// Handle for accessing metrics stored via [`PrometheusRecorder`].
 ///
-/// In certain scenarios, it may be necessary to directly handle requests that would otherwise be
-/// handled directly by the HTTP listener, or push gateway background task.  [`PrometheusHandle`]
-/// allows rendering a snapshot of the current metrics stored by an installed [`PrometheusRecorder`]
-/// as a payload conforming to the Prometheus exposition format.
+/// [`PrometheusHandle`] is how callers obtain metric data from an installed [`PrometheusRecorder`]:
+/// it can render a snapshot of the current metrics as a payload conforming to the Prometheus
+/// exposition format, or as a structured representation for further processing.
 #[derive(Clone, Debug)]
 pub struct PrometheusHandle {
     inner: Arc<Inner>,

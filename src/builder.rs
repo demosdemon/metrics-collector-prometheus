@@ -29,7 +29,6 @@ pub struct PrometheusBuilder {
     bucket_overrides: Option<HashMap<Matcher, Vec<f64>>>,
     native_histogram_overrides: Option<HashMap<Matcher, NativeHistogramConfig>>,
     idle_timeout: Option<Duration>,
-    upkeep_timeout: Duration,
     recency_mask: MetricKindMask,
     global_labels: Option<IndexMap<String, String>>,
     enable_recommended_naming: bool,
@@ -42,8 +41,6 @@ impl PrometheusBuilder {
     pub fn new() -> Self {
         let quantiles = parse_quantiles(&[0.0, 0.5, 0.9, 0.95, 0.99, 0.999, 1.0]);
 
-        let upkeep_timeout = Duration::from_secs(5);
-
         Self {
             quantiles,
             bucket_duration: None,
@@ -52,7 +49,6 @@ impl PrometheusBuilder {
             bucket_overrides: None,
             native_histogram_overrides: None,
             idle_timeout: None,
-            upkeep_timeout,
             recency_mask: MetricKindMask::NONE,
             global_labels: None,
             enable_recommended_naming: false,
@@ -244,16 +240,6 @@ impl PrometheusBuilder {
     pub fn idle_timeout(mut self, mask: MetricKindMask, timeout: Option<Duration>) -> Self {
         self.idle_timeout = timeout;
         self.recency_mask = if self.idle_timeout.is_none() { MetricKindMask::NONE } else { mask };
-        self
-    }
-
-    /// Sets the upkeep interval.
-    ///
-    /// The upkeep task handles periodic maintenance operations, such as draining histogram data, to ensure that all
-    /// recorded data is up-to-date and prevent unbounded memory growth.
-    #[must_use]
-    pub fn upkeep_timeout(mut self, timeout: Duration) -> Self {
-        self.upkeep_timeout = timeout;
         self
     }
 
