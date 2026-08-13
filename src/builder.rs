@@ -16,6 +16,7 @@ use crate::collector::{new_description_handles, Inner, PrometheusCollector};
 use crate::distribution::DistributionBuilder;
 use crate::error::BuildError;
 use crate::matcher::Matcher;
+use crate::naming::NamingOptions;
 use crate::native_histogram::NativeHistogramConfig;
 use crate::registry::AtomicStorage;
 use crate::CollectorHandle;
@@ -32,9 +33,7 @@ pub struct PrometheusCollectorBuilder {
     idle_timeout: Option<Duration>,
     recency_mask: MetricKindMask,
     global_labels: Option<IndexMap<String, String>>,
-    enable_recommended_naming: bool,
-    /// TODO Remove this field in next version and merge with `enable_recommended_naming`
-    enable_unit_suffix: bool,
+    naming: NamingOptions,
 }
 
 impl PrometheusCollectorBuilder {
@@ -52,8 +51,7 @@ impl PrometheusCollectorBuilder {
             idle_timeout: None,
             recency_mask: MetricKindMask::NONE,
             global_labels: None,
-            enable_recommended_naming: false,
-            enable_unit_suffix: false,
+            naming: NamingOptions::default(),
         }
     }
 
@@ -145,32 +143,11 @@ impl PrometheusCollectorBuilder {
         Ok(self)
     }
 
-    /// Sets whether a unit suffix is appended to metric names.
-    ///
-    /// When this is enabled and the [`Unit`][metrics::Unit] of metric is
-    /// given, then the exported metric name will be appended to according to
-    /// the [Prometheus Best Practices](https://prometheus.io/docs/practices/naming/).
-    ///
-    /// Defaults to false.
+    /// Sets how [`exposition_name`](crate::naming::exposition_name) decorates
+    /// names for callers that ask for it. Does not affect collected names.
     #[must_use]
-    #[deprecated(
-        since = "0.18.0",
-        note = "users should prefer `with_recommended_naming` which automatically enables unit suffixes"
-    )]
-    pub fn set_enable_unit_suffix(mut self, enabled: bool) -> Self {
-        self.enable_unit_suffix = enabled;
-        self
-    }
-
-    /// Enables Prometheus naming best practices for metrics.
-    ///
-    /// When set to `true`, counter names are suffixed with `_total` and unit suffixes are appended to metric names,
-    /// following [Prometheus Best Practices](https://prometheus.io/docs/practices/naming/).
-    ///
-    /// Defaults to `false`.
-    #[must_use]
-    pub fn with_recommended_naming(mut self, enabled: bool) -> Self {
-        self.enable_recommended_naming = enabled;
+    pub fn with_naming(mut self, naming: NamingOptions) -> Self {
+        self.naming = naming;
         self
     }
 
@@ -305,8 +282,7 @@ impl PrometheusCollectorBuilder {
             descriptions_rd: Mutex::new(descriptions_rd),
             descriptions_wr: Mutex::new(descriptions_wr),
             global_labels: self.global_labels.unwrap_or_default(),
-            enable_unit_suffix: self.enable_recommended_naming || self.enable_unit_suffix,
-            counter_suffix: self.enable_recommended_naming.then_some("total"),
+            naming: self.naming,
         };
 
         PrometheusCollector::from(inner)
@@ -490,7 +466,7 @@ mod tests {
         default_key_histo.record(DEFAULT_VALUES[2] + 1.0);
 
         let handle = recorder.handle();
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
 
         assert_classic_histogram(
             &families,
@@ -546,21 +522,21 @@ mod tests {
 
         let handle = recorder.handle();
 
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 3);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(9));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 3);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(2));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert!(families.is_empty(), "expected all metrics to have expired, got {:?}", families);
     }
 
@@ -591,21 +567,21 @@ mod tests {
 
         let handle = recorder.handle();
 
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 3);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(9));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 3);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
         assert_summary(&families, "basic_histogram", &[], 1, 1.0, &[(0.0, 1.0), (1.0, 1.0)]);
 
         mock.increment(Duration::from_secs(2));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 1, "expected only the gauge to survive, got {families:?}");
         assert_gauge(&families, "basic_gauge", &[], -3.14);
     }
@@ -634,7 +610,7 @@ mod tests {
 
         let handle = recorder.handle();
 
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 3, "expected counter, gauge, and histogram, got {families:?}");
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
@@ -646,7 +622,7 @@ mod tests {
         );
 
         mock.increment(Duration::from_secs(9));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 3, "expected counter, gauge, and histogram, got {families:?}");
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
@@ -661,7 +637,7 @@ mod tests {
         let histo2 = recorder.register_histogram(&key, &METADATA);
         histo2.record(2.0);
 
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(
             families.len(),
             3,
@@ -685,7 +661,7 @@ mod tests {
         );
 
         mock.increment(Duration::from_secs(2));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(
             families.len(),
             1,
@@ -719,18 +695,18 @@ mod tests {
 
         let handle = recorder.handle();
 
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 2);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
 
         mock.increment(Duration::from_secs(9));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 2);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
 
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 2);
         assert_counter(&families, "basic_counter", &[], 42);
         assert_gauge(&families, "basic_gauge", &[], -3.14);
@@ -738,7 +714,7 @@ mod tests {
         counter1.increment(1);
 
         mock.increment(Duration::from_secs(2));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 1, "expected only the counter to survive, got {families:?}");
         assert_counter(&families, "basic_counter", &[], 43);
     }
@@ -757,12 +733,12 @@ mod tests {
 
         // First render, which starts tracking the counter in the recency state.
         let handle = recorder.handle();
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_counter(&families, "basic_counter", &[], 42);
 
         // Now go forward by 9 seconds, which is close but still right under the idle timeout.
         mock.increment(Duration::from_secs(9));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_counter(&families, "basic_counter", &[], 42);
 
         // Now increment the counter and advance time by two seconds: this pushes it over the idle
@@ -770,13 +746,13 @@ mod tests {
         counter1.increment(1);
 
         mock.increment(Duration::from_secs(2));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_counter(&families, "basic_counter", &[], 43);
 
         // Now advance by 11 seconds, right past the idle timeout threshold.  We've made no further
         // updates to the counter so it should be properly removed this time.
         mock.increment(Duration::from_secs(11));
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert!(families.is_empty(), "expected the counter to have expired, got {:?}", families);
     }
 
@@ -791,7 +767,7 @@ mod tests {
         counter1.increment(42);
 
         let handle = recorder.handle();
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 1);
         assert_counter(&families, "basic_counter", &[("foo", "bar")], 42);
     }
@@ -806,7 +782,7 @@ mod tests {
         counter1.increment(1);
 
         let handle = recorder.handle();
-        let families: Vec<_> = handle.render_snapshot_and_descriptions().collect();
+        let families = handle.collect().families;
         assert_eq!(families.len(), 1);
         assert_counter(&families, "overridden", &[("foo", "overridden")], 1);
     }

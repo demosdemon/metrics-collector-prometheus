@@ -8,8 +8,9 @@ use metrics::{Counter, Gauge, Histogram, Key, KeyName, Metadata, Recorder, Share
 use metrics_util::registry::{Recency, Registry};
 
 use crate::distribution::{Distribution, DistributionBuilder};
-use crate::naming::sanitize_metric_name;
+use crate::naming::{sanitize_metric_name, NamingOptions};
 use crate::registry::GenerationalAtomicStorage;
+use crate::snapshot::{MetricKind, MetricSnapshot};
 
 /// Represents a set of labels as structured key-value pairs
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -69,13 +70,7 @@ pub(crate) struct Inner {
     pub(crate) descriptions_rd: Mutex<DescriptionReadHandle>,
     pub(crate) descriptions_wr: Mutex<DescriptionWriteHandle>,
     pub global_labels: IndexMap<String, String>,
-    // No longer read anywhere: it only ever gated whether a unit was folded into a *rendered
-    // text* name, and the text renderer is gone. Kept so `PrometheusCollectorBuilder`'s deprecated
-    // `set_enable_unit_suffix` (see its own `TODO` about merging into `enable_recommended_naming`)
-    // still has a field to write into without changing its public signature in this task.
-    #[allow(dead_code)]
-    pub enable_unit_suffix: bool,
-    pub counter_suffix: Option<&'static str>,
+    pub naming: NamingOptions,
 }
 
 impl Inner {
@@ -146,12 +141,18 @@ impl Inner {
         Snapshot { counters, gauges, distributions }
     }
 
-    fn render_snapshot_and_descriptions(&self) -> crate::snapshot::RenderedMetrics {
+    fn collect(&self) -> MetricSnapshot {
         self.commit_outstanding_description_writes();
-        crate::snapshot::render_snapshot_and_descriptions(
+        crate::snapshot::build_snapshot(
             self.get_recent_metrics(),
-            self.read_handle(),
-            self.counter_suffix,
+            &self.read_handle(),
+            self.naming,
+            // Read from configuration, not from sampled data. Task 9 extracts this
+            // onto DistributionBuilder as get_metric_kind and tests it.
+            |name| match self.distribution_builder.get_distribution_type(name) {
+                "summary" => MetricKind::Summary,
+                _ => MetricKind::Histogram,
+            },
         )
     }
 
@@ -262,7 +263,7 @@ impl Recorder for PrometheusCollector {
 /// Handle for accessing metrics stored via [`PrometheusCollector`].
 ///
 /// [`CollectorHandle`] is how callers obtain metric data from an installed [`PrometheusCollector`]:
-/// it renders a snapshot of the current metrics as a structured representation for the caller to
+/// it collects a snapshot of the current metrics as a structured representation for the caller to
 /// consume or convert into a wire format of their choosing.
 #[derive(Clone, Debug)]
 pub struct CollectorHandle {
@@ -271,9 +272,10 @@ pub struct CollectorHandle {
 
 impl CollectorHandle {
     /// Takes a snapshot of the metrics held by the recorder, along with their
-    /// descriptions, and returns a structured representation of that data.
-    pub fn render_snapshot_and_descriptions(&self) -> crate::snapshot::RenderedMetrics {
-        self.inner.render_snapshot_and_descriptions()
+    /// descriptions, and returns a structured, deterministically ordered
+    /// representation of that data.
+    pub fn collect(&self) -> MetricSnapshot {
+        self.inner.collect()
     }
 
     /// Performs upkeeping operations to ensure metrics held by recorder are up-to-date and do not

@@ -4,66 +4,63 @@
 //! individual metrics with labels, and typed values) without being tied to a
 //! specific wire format. They serve as an intermediate representation that can
 //! be converted into protobuf, text exposition, or consumed directly by
-//! application code via [`CollectorHandle::render_snapshot_and_descriptions`].
+//! application code via [`CollectorHandle::collect`].
 //!
-//! [`CollectorHandle::render_snapshot_and_descriptions`]: crate::CollectorHandle::render_snapshot_and_descriptions
-
-use std::collections::hash_map::IntoIter as HashMapIntoIter;
-use std::collections::HashMap;
-
-use indexmap::IndexMap;
+//! [`CollectorHandle::collect`]: crate::CollectorHandle::collect
 
 use crate::collector::{DescriptionReadHandle, LabelSet, Snapshot};
 use crate::distribution::Distribution;
 use crate::naming::sanitize_metric_name;
+use crate::naming::NamingOptions;
 use crate::native_histogram::NativeHistogram as NativeHistogramAccumulator;
 
-/// An iterator over [`MetricFamily`] values produced from a metrics snapshot.
-///
-/// Created by [`render_snapshot_and_descriptions`]. Yields counter families
-/// first, then gauge families, then distribution families. Implements
-/// [`ExactSizeIterator`] so callers can pre-allocate or make layout decisions
-/// before consuming.
-#[derive(Debug)]
-pub struct RenderedMetrics {
-    counters: HashMapIntoIter<String, HashMap<LabelSet, u64>>,
-    gauges: HashMapIntoIter<String, HashMap<LabelSet, f64>>,
-    distributions: HashMapIntoIter<String, IndexMap<LabelSet, Distribution>>,
-    descriptions_rd: DescriptionReadHandle,
-    counter_suffix: Option<&'static str>,
+/// An owned, ordered snapshot of every metric held by the collector.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct MetricSnapshot {
+    /// The metric families, sorted by `(name, kind)`.
+    ///
+    /// `name` alone is **not** a unique key: the same name may be registered as
+    /// more than one kind, in which case each appears as its own family.
+    /// Collecting these into a map keyed by name discards data.
+    pub families: Vec<MetricFamily>,
+    /// The naming options configured on the builder, so exposition-time
+    /// decoration does not require plumbing configuration separately.
+    pub naming: NamingOptions,
 }
 
-impl Iterator for RenderedMetrics {
+impl MetricSnapshot {
+    /// Creates a snapshot from already-ordered families.
+    pub fn new(families: Vec<MetricFamily>, naming: NamingOptions) -> Self {
+        Self { families, naming }
+    }
+}
+
+impl std::ops::Deref for MetricSnapshot {
+    type Target = [MetricFamily];
+    fn deref(&self) -> &Self::Target {
+        &self.families
+    }
+}
+
+impl IntoIterator for MetricSnapshot {
     type Item = MetricFamily;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if let Some((name, by_labels)) = self.counters.next() {
-            return Some(render_counter(
-                &name,
-                by_labels,
-                &self.descriptions_rd,
-                self.counter_suffix,
-            ));
-        }
-        if let Some((name, by_labels)) = self.gauges.next() {
-            return Some(render_gauge(&name, by_labels, &self.descriptions_rd));
-        }
-        if let Some((name, by_labels)) = self.distributions.next() {
-            return Some(render_distribution(&name, by_labels, &self.descriptions_rd));
-        }
-        None
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        let len = self.counters.len() + self.gauges.len() + self.distributions.len();
-        (len, Some(len))
+    type IntoIter = std::vec::IntoIter<MetricFamily>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.families.into_iter()
     }
 }
 
-impl ExactSizeIterator for RenderedMetrics {}
+impl<'a> IntoIterator for &'a MetricSnapshot {
+    type Item = &'a MetricFamily;
+    type IntoIter = std::slice::Iter<'a, MetricFamily>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.families.iter()
+    }
+}
 
 /// A single label key-value pair attached to a metric sample.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct LabelPair {
     /// The label name (e.g. `"method"`).
@@ -72,11 +69,22 @@ pub struct LabelPair {
     pub value: String,
 }
 
+impl LabelPair {
+    /// Creates a label key-value pair.
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self { label: label.into(), value: value.into() }
+    }
+}
+
 /// The Prometheus metric type of a [`MetricFamily`].
 ///
 /// Carried explicitly so the type is known even for an empty family, rather
 /// than inferred from a sample. Mirrors `io.prometheus.client.MetricType`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Variant declaration order is part of this type's public API: families sort
+/// by `(name, kind)` via the derived [`Ord`], so reordering these variants
+/// would silently change collection order for callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum MetricKind {
     /// A monotonically increasing counter.
@@ -91,7 +99,7 @@ pub enum MetricKind {
 
 /// A named group of metrics that share the same metric name, help text, and
 /// value type — corresponding to a single Prometheus `MetricFamily`.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct MetricFamily {
     /// The sanitized metric name, including any applicable suffix (e.g.
@@ -108,8 +116,15 @@ pub struct MetricFamily {
     pub metrics: Vec<Metric>,
 }
 
+impl MetricFamily {
+    /// Creates an empty family. Set `help`, `unit`, and `metrics` afterward.
+    pub fn new(name: impl Into<String>, kind: MetricKind) -> Self {
+        Self { name: name.into(), help: None, unit: None, kind, metrics: Vec::new() }
+    }
+}
+
 /// A single time-series sample: a set of labels and a typed value.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Metric {
     /// Labels that identify this particular time series.
@@ -118,8 +133,15 @@ pub struct Metric {
     pub value: MetricValue,
 }
 
+impl Metric {
+    /// Creates a metric sample from its labels and typed value.
+    pub fn new(labels: Vec<LabelPair>, value: MetricValue) -> Self {
+        Self { labels, value }
+    }
+}
+
 /// The typed payload of a metric sample.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum MetricValue {
     /// A monotonically increasing counter, stored as a raw `u64` count.
@@ -135,7 +157,7 @@ pub enum MetricValue {
 }
 
 /// A single quantile measurement within a [`Summary`].
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Quantile {
     /// The quantile rank in `[0.0, 1.0]` (e.g. `0.99` for the 99th percentile).
@@ -144,8 +166,15 @@ pub struct Quantile {
     pub value: f64,
 }
 
+impl Quantile {
+    /// Creates a quantile measurement.
+    pub fn new(quantile: f64, value: f64) -> Self {
+        Self { quantile, value }
+    }
+}
+
 /// A Prometheus summary: pre-computed quantiles plus total count and sum.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Summary {
     /// Total number of observations.
@@ -156,8 +185,15 @@ pub struct Summary {
     pub quantiles: Vec<Quantile>,
 }
 
+impl Summary {
+    /// Creates a summary from its count, sum, and quantiles.
+    pub fn new(sample_count: u64, sample_sum: f64, quantiles: Vec<Quantile>) -> Self {
+        Self { sample_count, sample_sum, quantiles }
+    }
+}
+
 /// A single bucket in a classic histogram.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct Bucket {
     /// Cumulative count of observations that fall at or below [`upper_bound`](Self::upper_bound).
@@ -167,8 +203,15 @@ pub struct Bucket {
     pub upper_bound: f64,
 }
 
+impl Bucket {
+    /// Creates a histogram bucket with the given cumulative count and upper bound.
+    pub fn new(cumulative_count: u64, upper_bound: f64) -> Self {
+        Self { cumulative_count, upper_bound }
+    }
+}
+
 /// A classic (fixed-bucket) Prometheus histogram.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ClassicHistogram {
     /// Total number of observations.
@@ -179,13 +222,20 @@ pub struct ClassicHistogram {
     pub buckets: Vec<Bucket>,
 }
 
+impl ClassicHistogram {
+    /// Creates a classic histogram from its count, sum, and buckets.
+    pub fn new(sample_count: u64, sample_sum: f64, buckets: Vec<Bucket>) -> Self {
+        Self { sample_count, sample_sum, buckets }
+    }
+}
+
 /// A contiguous run of populated buckets in a native histogram, encoded as an
 /// offset from the previous span's end and a length.
 ///
 /// See the [Prometheus native histogram design doc][nhd] for details.
 ///
 /// [nhd]: https://docs.google.com/document/d/1cLNv3aufPZb3fNfaJgdCRBnkiEEMBufqCMm1Yj7LSEI
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct BucketSpan {
     /// Signed offset from the expected next bucket index to the start of this
@@ -195,11 +245,18 @@ pub struct BucketSpan {
     pub length: u32,
 }
 
+impl BucketSpan {
+    /// Creates a bucket span with the given offset and length.
+    pub fn new(offset: i32, length: u32) -> Self {
+        Self { offset, length }
+    }
+}
+
 /// A Prometheus native (exponential) histogram.
 ///
 /// Native histograms use a logarithmic bucket scheme defined by a `schema`
 /// exponent, with sparse encoding via [`BucketSpan`]s and delta-encoded counts.
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct NativeHistogram {
     /// Total number of observations.
@@ -227,54 +284,78 @@ pub struct NativeHistogram {
     pub negative_deltas: Vec<i64>,
 }
 
-pub(crate) fn render_snapshot_and_descriptions(
-    snapshot: Snapshot,
-    descriptions_rd: DescriptionReadHandle,
-    counter_suffix: Option<&'static str>,
-) -> RenderedMetrics {
-    RenderedMetrics {
-        counters: snapshot.counters.into_iter(),
-        gauges: snapshot.gauges.into_iter(),
-        distributions: snapshot.distributions.into_iter(),
-        descriptions_rd,
-        counter_suffix,
+impl NativeHistogram {
+    /// Creates a native histogram with no buckets. Set the span, delta, and
+    /// zero-bucket fields afterward.
+    pub fn new(sample_count: u64, sample_sum: f64, schema: i32) -> Self {
+        Self {
+            sample_count,
+            sample_sum,
+            zero_threshold: 0.0,
+            schema,
+            zero_count: 0,
+            positive_spans: Vec::new(),
+            positive_deltas: Vec::new(),
+            negative_spans: Vec::new(),
+            negative_deltas: Vec::new(),
+        }
     }
 }
 
-fn render_counter(
-    name: &str,
-    by_labels: std::collections::HashMap<LabelSet, u64>,
+pub(crate) fn build_snapshot(
+    snapshot: Snapshot,
     descriptions_rd: &DescriptionReadHandle,
-    counter_suffix: Option<&'static str>,
-) -> MetricFamily {
-    render_metric(
-        name,
-        by_labels,
-        descriptions_rd,
-        counter_suffix,
-        MetricKind::Counter,
-        MetricValue::Counter,
-    )
-}
+    naming: NamingOptions,
+    distribution_kind: impl Fn(&str) -> MetricKind,
+) -> MetricSnapshot {
+    let mut families = Vec::new();
 
-fn render_gauge(
-    name: &str,
-    by_labels: std::collections::HashMap<LabelSet, f64>,
-    descriptions_rd: &DescriptionReadHandle,
-) -> MetricFamily {
-    render_metric(name, by_labels, descriptions_rd, None, MetricKind::Gauge, MetricValue::Gauge)
-}
+    for (name, by_labels) in snapshot.counters {
+        families.push(render_metric(
+            &name,
+            by_labels,
+            descriptions_rd,
+            MetricKind::Counter,
+            MetricValue::Counter,
+        ));
+    }
+    for (name, by_labels) in snapshot.gauges {
+        families.push(render_metric(
+            &name,
+            by_labels,
+            descriptions_rd,
+            MetricKind::Gauge,
+            MetricValue::Gauge,
+        ));
+    }
+    for (name, by_labels) in snapshot.distributions {
+        let kind = distribution_kind(&name);
+        families.push(render_metric(
+            &name,
+            by_labels,
+            descriptions_rd,
+            kind,
+            render_distribution_value,
+        ));
+    }
 
-fn render_distribution(
-    name: &str,
-    by_labels: indexmap::IndexMap<LabelSet, Distribution>,
-    descriptions_rd: &DescriptionReadHandle,
-) -> MetricFamily {
-    let kind = match by_labels.values().next() {
-        Some(Distribution::Summary(..)) => MetricKind::Summary,
-        _ => MetricKind::Histogram,
-    };
-    render_metric(name, by_labels, descriptions_rd, None, kind, render_distribution_value)
+    // Level 3, then level 2 — the metric sort key is the sorted label vector,
+    // so ordering depends on label content, not insertion order.
+    for family in &mut families {
+        for metric in &mut family.metrics {
+            metric.labels.sort_by(|a, b| a.label.cmp(&b.label));
+        }
+        family.metrics.sort_by(|a, b| {
+            a.labels
+                .iter()
+                .map(|l| (&l.label, &l.value))
+                .cmp(b.labels.iter().map(|l| (&l.label, &l.value)))
+        });
+    }
+    // Level 1.
+    families.sort_by(|a, b| (&a.name, a.kind).cmp(&(&b.name, b.kind)));
+
+    MetricSnapshot { families, naming }
 }
 
 fn get_help_and_unit(
@@ -299,13 +380,12 @@ fn render_metric<T>(
     name: &str,
     by_labels: impl IntoIterator<Item = (LabelSet, T)>,
     descriptions_rd: &DescriptionReadHandle,
-    counter_suffix: Option<&'static str>,
     kind: MetricKind,
     mut render_value: impl FnMut(T) -> MetricValue,
 ) -> MetricFamily {
     let (help, unit) = get_help_and_unit(name, descriptions_rd);
     MetricFamily {
-        name: add_suffix_to_name(sanitize_metric_name(name), counter_suffix),
+        name: sanitize_metric_name(name),
         help,
         unit,
         kind,
@@ -316,13 +396,6 @@ fn render_metric<T>(
                 value: render_value(value),
             })
             .collect(),
-    }
-}
-
-fn add_suffix_to_name(name: String, suffix: Option<&'static str>) -> String {
-    match suffix {
-        Some(suffix) if !name.ends_with(suffix) => format!("{name}_{suffix}"),
-        _ => name,
     }
 }
 
@@ -454,6 +527,7 @@ mod tests {
     use super::*;
     use crate::collector::{new_description_handles, Snapshot};
     use crate::distribution::Distribution;
+    use crate::PrometheusCollectorBuilder;
 
     fn buckets(pairs: &[(i32, u64)]) -> BTreeMap<i32, u64> {
         pairs.iter().copied().collect()
@@ -474,16 +548,6 @@ mod tests {
         let now = quanta::Instant::now();
         dist.record_samples(&[(0.5, now), (2.0, now), (7.0, now)]);
         dist
-    }
-
-    #[test]
-    fn test_add_suffix_to_name() {
-        assert_eq!(add_suffix_to_name("requests".to_owned(), Some("total")), "requests_total");
-        assert_eq!(
-            add_suffix_to_name("requests_total".to_owned(), Some("total")),
-            "requests_total"
-        );
-        assert_eq!(add_suffix_to_name("requests".to_owned(), None), "requests");
     }
 
     #[test]
@@ -604,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn rendered_metrics_yields_counters_then_gauges_then_distributions() {
+    fn build_snapshot_sorts_families_by_name_across_kinds() {
         let mut counters = HashMap::new();
         counters.insert("c".to_string(), {
             let mut m = HashMap::new();
@@ -618,9 +682,9 @@ mod tests {
             m
         });
         let mut distributions = HashMap::new();
-        distributions.insert("d".to_string(), {
+        distributions.insert("z".to_string(), {
             let mut m = IndexMap::new();
-            m.insert(label_set("d", "k", "v"), classic_histogram());
+            m.insert(label_set("z", "k", "v"), classic_histogram());
             m
         });
 
@@ -628,9 +692,12 @@ mod tests {
         let (mut wr, rd) = new_description_handles();
         wr.publish();
 
-        let kinds: Vec<MetricKind> =
-            render_snapshot_and_descriptions(snapshot, rd, Some("total")).map(|f| f.kind).collect();
+        let result = build_snapshot(snapshot, &rd, NamingOptions::default(), |_| MetricKind::Histogram);
 
+        // Families are ordered by (name, kind), not by which map they were
+        // drained from: "c" < "g" < "z" happens to also read as counter,
+        // gauge, histogram here.
+        let kinds: Vec<MetricKind> = result.families.iter().map(|f| f.kind).collect();
         assert_eq!(kinds, vec![MetricKind::Counter, MetricKind::Gauge, MetricKind::Histogram]);
     }
 
@@ -651,37 +718,58 @@ mod tests {
         );
         wr.publish();
 
-        let family = render_snapshot_and_descriptions(snapshot, rd, None).next().unwrap();
+        let result = build_snapshot(snapshot, &rd, NamingOptions::default(), |_| MetricKind::Histogram);
+        let family = result.families.first().expect("one gauge family");
         assert_eq!(family.kind, MetricKind::Gauge);
         assert_eq!(family.unit, Some(metrics::Unit::Bytes));
         assert_eq!(family.help.as_deref(), Some("Memory used"));
     }
 
     #[test]
-    fn rendered_metrics_is_exact_size() {
-        let mut counters = HashMap::new();
-        counters.insert("c".to_string(), {
-            let mut m = HashMap::new();
-            m.insert(label_set("c", "k", "v"), 1u64);
-            m
-        });
-        let mut gauges = HashMap::new();
-        gauges.insert("g".to_string(), {
-            let mut m = HashMap::new();
-            m.insert(label_set("g", "k", "v"), 1.0f64);
-            m
-        });
-        let snapshot = Snapshot { counters, gauges, distributions: HashMap::new() };
-        let (mut wr, rd) = new_description_handles();
-        wr.publish();
+    fn collect_is_deterministic_across_calls() {
+        let recorder = PrometheusCollectorBuilder::new().build();
+        let handle = recorder.handle();
 
-        let mut iter = render_snapshot_and_descriptions(snapshot, rd, Some("total"));
-        assert_eq!(iter.len(), 2);
-        assert_eq!(iter.size_hint(), (2, Some(2)));
-        let _ = iter.next();
-        assert_eq!(iter.len(), 1, "len must shrink as items are consumed");
-        let _ = iter.next();
-        assert_eq!(iter.len(), 0);
-        assert!(iter.next().is_none());
+        // Two label sets differing only in a LATER label, so the comparison
+        // cannot pass on first-key ordering alone.
+        metrics::with_local_recorder(&recorder, || {
+            metrics::counter!("requests", "region" => "us", "tier" => "b").increment(1);
+            metrics::counter!("requests", "region" => "us", "tier" => "a").increment(2);
+            metrics::gauge!("alpha").set(1.0);
+        });
+
+        let first = handle.collect();
+        let second = handle.collect();
+        assert_eq!(first, second, "collect() must be deterministic");
+
+        let names: Vec<&str> = first.families.iter().map(|f| f.name.as_str()).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "families must be sorted by name");
+
+        let requests = first.families.iter().find(|f| f.name == "requests").unwrap();
+        assert_eq!(requests.metrics.len(), 2);
+        let tiers: Vec<&str> = requests
+            .metrics
+            .iter()
+            .map(|m| m.labels.iter().find(|l| l.label == "tier").unwrap().value.as_str())
+            .collect();
+        assert_eq!(tiers, vec!["a", "b"], "metrics within a family must be sorted by labels");
+    }
+
+    #[test]
+    fn same_name_different_kinds_yields_two_families() {
+        let recorder = PrometheusCollectorBuilder::new().build();
+        let handle = recorder.handle();
+        metrics::with_local_recorder(&recorder, || {
+            metrics::counter!("ambiguous").increment(1);
+            metrics::gauge!("ambiguous").set(1.0);
+        });
+
+        let snapshot = handle.collect();
+        let matching: Vec<_> = snapshot.families.iter().filter(|f| f.name == "ambiguous").collect();
+        assert_eq!(matching.len(), 2, "name is not a unique key; kind disambiguates");
+        assert_eq!(matching[0].kind, MetricKind::Counter);
+        assert_eq!(matching[1].kind, MetricKind::Gauge);
     }
 }
