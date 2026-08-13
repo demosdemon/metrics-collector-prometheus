@@ -41,35 +41,12 @@ impl Matcher {
     }
 }
 
-/// Errors that could occur while building or installing a Prometheus recorder/exporter.
+/// Errors that could occur while building or installing a Prometheus recorder.
 #[derive(Debug, Error)]
 pub enum BuildError {
-    /// There was an issue when creating the necessary Tokio runtime to launch the exporter.
-    #[error("failed to create Tokio runtime for exporter: {0}")]
-    FailedToCreateRuntime(String),
-
-    /// There was an issue when creating the HTTP listener.
-    #[error("failed to create HTTP listener: {0}")]
-    FailedToCreateHTTPListener(String),
-
     /// Installing the recorder did not succeed.
     #[error("failed to install exporter as global recorder: {0}")]
     FailedToSetGlobalRecorder(#[from] SetRecorderError<PrometheusRecorder>),
-
-    /// The given address could not be parsed successfully as an IP address/subnet.
-    #[error("failed to parse address as a valid IP address/subnet: {0}")]
-    InvalidAllowlistAddress(String),
-
-    /// The given push gateway endpoint is not a valid URI.
-    #[error("push gateway endpoint is not valid: {0}")]
-    InvalidPushGatewayEndpoint(String),
-
-    /// No exporter configuration was present.
-    ///
-    /// This generally only occurs when HTTP listener support is disabled, but no push gateway
-    /// configuration was give to the builder.
-    #[error("attempted to build exporter with no exporters enabled; did you disable default features and forget to enable either the `http-listener` or `push-gateway` features?")]
-    MissingExporterConfiguration,
 
     /// Bucket bounds or quantiles were empty.
     #[error("bucket bounds/quantiles cannot be empty")]

@@ -1,23 +1,9 @@
 use std::collections::HashMap;
-#[cfg(any(feature = "push-gateway", feature = "push-gateway-no-tls-provider"))]
-use std::convert::TryFrom;
-#[cfg(feature = "http-listener")]
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::num::NonZeroU32;
 use std::sync::{Mutex, RwLock};
-#[cfg(any(
-    feature = "http-listener",
-    feature = "push-gateway",
-    feature = "push-gateway-no-tls-provider"
-))]
-use std::thread;
 use std::time::Duration;
 
-#[cfg(any(feature = "push-gateway", feature = "push-gateway-no-tls-provider"))]
-use hyper::Uri;
 use indexmap::IndexMap;
-#[cfg(feature = "http-listener")]
-use ipnet::IpNet;
 use quanta::Clock;
 
 use metrics_util::{
@@ -33,28 +19,9 @@ use crate::recorder::{new_description_handles, Inner, PrometheusRecorder};
 use crate::registry::AtomicStorage;
 use crate::{common::BuildError, PrometheusHandle};
 
-use super::ExporterConfig;
-#[cfg(any(
-    feature = "http-listener",
-    feature = "push-gateway",
-    feature = "push-gateway-no-tls-provider"
-))]
-use super::ExporterFuture;
-
-/// Builder for creating and installing a Prometheus recorder/exporter.
+/// Builder for creating and installing a Prometheus recorder.
 #[derive(Debug)]
 pub struct PrometheusBuilder {
-    #[cfg_attr(
-        not(any(
-            feature = "http-listener",
-            feature = "push-gateway",
-            feature = "push-gateway-no-tls-provider"
-        )),
-        allow(dead_code)
-    )]
-    exporter_config: ExporterConfig,
-    #[cfg(feature = "http-listener")]
-    allowed_addresses: Option<Vec<IpNet>>,
     quantiles: Vec<Quantile>,
     bucket_duration: Option<Duration>,
     bucket_count: Option<NonZeroU32>,
@@ -75,22 +42,9 @@ impl PrometheusBuilder {
     pub fn new() -> Self {
         let quantiles = parse_quantiles(&[0.0, 0.5, 0.9, 0.95, 0.99, 0.999, 1.0]);
 
-        #[cfg(feature = "http-listener")]
-        let exporter_config = ExporterConfig::HttpListener {
-            destination: super::ListenDestination::Tcp(SocketAddr::new(
-                IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-                9000,
-            )),
-        };
-        #[cfg(not(feature = "http-listener"))]
-        let exporter_config = ExporterConfig::Unconfigured;
-
         let upkeep_timeout = Duration::from_secs(5);
 
         Self {
-            exporter_config,
-            #[cfg(feature = "http-listener")]
-            allowed_addresses: None,
             quantiles,
             bucket_duration: None,
             bucket_count: None,
@@ -104,119 +58,6 @@ impl PrometheusBuilder {
             enable_recommended_naming: false,
             enable_unit_suffix: false,
         }
-    }
-
-    /// Configures the exporter to expose an HTTP listener that functions as a [scrape endpoint].
-    ///
-    /// The HTTP listener that is spawned will respond to GET requests on any request path.
-    ///
-    /// Running in HTTP listener mode is mutually exclusive with the push gateway i.e. enabling the HTTP listener will
-    /// disable the push gateway, and vise versa.
-    ///
-    /// Defaults to enabled, listening at `0.0.0.0:9000`.
-    ///
-    /// [scrape endpoint]: https://prometheus.io/docs/instrumenting/exposition_formats/#text-based-format
-    #[cfg(feature = "http-listener")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "http-listener")))]
-    #[must_use]
-    pub fn with_http_listener(mut self, addr: impl Into<SocketAddr>) -> Self {
-        self.exporter_config = ExporterConfig::HttpListener {
-            destination: super::ListenDestination::Tcp(addr.into()),
-        };
-        self
-    }
-
-    /// Configures the exporter to push periodic requests to a Prometheus [push gateway].
-    ///
-    /// Running in push gateway mode is mutually exclusive with the HTTP listener i.e. enabling the push gateway will
-    /// disable the HTTP listener, and vise versa.
-    ///
-    /// Defaults to disabled.
-    ///
-    /// ## Errors
-    ///
-    /// If the given endpoint cannot be parsed into a valid URI, an error variant will be returned describing the error.
-    ///
-    /// [push gateway]: https://prometheus.io/docs/instrumenting/pushing/
-    #[cfg(any(feature = "push-gateway", feature = "push-gateway-no-tls-provider"))]
-    #[cfg_attr(
-        docsrs,
-        doc(cfg(any(feature = "push-gateway", feature = "push-gateway-no-tls-provider")))
-    )]
-    pub fn with_push_gateway<T>(
-        mut self,
-        endpoint: T,
-        interval: Duration,
-        username: Option<String>,
-        password: Option<String>,
-        use_http_post_method: bool,
-    ) -> Result<Self, BuildError>
-    where
-        T: AsRef<str>,
-    {
-        self.exporter_config = ExporterConfig::PushGateway {
-            endpoint: Uri::try_from(endpoint.as_ref())
-                .map_err(|e| BuildError::InvalidPushGatewayEndpoint(e.to_string()))?,
-            interval,
-            username,
-            password,
-            use_http_post_method,
-        };
-
-        Ok(self)
-    }
-
-    /// Configures the exporter to expose an HTTP listener that functions as a [scrape endpoint], listening on a Unix
-    /// Domain socket at the given path
-    ///
-    /// The HTTP listener that is spawned will respond to GET requests on any request path.
-    ///
-    /// Running in HTTP listener mode is mutually exclusive with the push gateway i.e. enabling the HTTP listener will
-    /// disable the push gateway, and vise versa.
-    ///
-    /// Defaults to disabled.
-    ///
-    /// [scrape endpoint]: https://prometheus.io/docs/instrumenting/exposition_formats/#text-based-format
-    #[cfg(feature = "uds-listener")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "uds-listener")))]
-    #[must_use]
-    pub fn with_http_uds_listener(mut self, addr: impl Into<std::path::PathBuf>) -> Self {
-        self.exporter_config = ExporterConfig::HttpListener {
-            destination: super::ListenDestination::Uds(addr.into()),
-        };
-        self
-    }
-
-    /// Adds an IP address or subnet to the allowlist for the scrape endpoint.
-    ///
-    /// If a client makes a request to the scrape endpoint and their IP is not present in the allowlist, either directly
-    /// or within any of the allowed subnets, they will receive a 403 Forbidden response.
-    ///
-    /// Defaults to allowing all IPs.
-    ///
-    /// ## Security Considerations
-    ///
-    /// On its own, an IP allowlist is insufficient for access control, if the exporter is running in an environment
-    /// alongside applications (such as web browsers) that are susceptible to [DNS
-    /// rebinding](https://en.wikipedia.org/wiki/DNS_rebinding) attacks.
-    ///
-    /// ## Errors
-    ///
-    /// If the given address cannot be parsed into an IP address or subnet, an error variant will be returned describing
-    /// the error.
-    #[cfg(feature = "http-listener")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "http-listener")))]
-    pub fn add_allowed_address<A>(mut self, address: A) -> Result<Self, BuildError>
-    where
-        A: AsRef<str>,
-    {
-        use std::str::FromStr;
-
-        let address = IpNet::from_str(address.as_ref())
-            .map_err(|e| BuildError::InvalidAllowlistAddress(e.to_string()))?;
-        self.allowed_addresses.get_or_insert(vec![]).push(address);
-
-        Ok(self)
     }
 
     /// Sets the quantiles to use when rendering histograms.
@@ -431,67 +272,6 @@ impl PrometheusBuilder {
         self
     }
 
-    /// Builds the recorder and exporter and installs them globally.
-    ///
-    /// When called from within a Tokio runtime, the exporter future is spawned directly into the runtime.  Otherwise, a
-    /// new single-threaded Tokio runtime is created on a background thread, and the exporter is spawned there.
-    ///
-    /// ## Errors
-    ///
-    /// If there is an error while either building the recorder and exporter, or installing the recorder and exporter,
-    /// an error variant will be returned describing the error.
-    #[cfg(any(
-        feature = "http-listener",
-        feature = "push-gateway",
-        feature = "push-gateway-no-tls-provider"
-    ))]
-    #[cfg_attr(
-        docsrs,
-        doc(cfg(any(
-            feature = "http-listener",
-            feature = "push-gateway",
-            feature = "push-gateway-no-tls-provider"
-        )))
-    )]
-    pub fn install(self) -> Result<(), BuildError> {
-        use tokio::runtime;
-
-        let recorder = if let Ok(handle) = runtime::Handle::try_current() {
-            let (recorder, exporter) = {
-                let _g = handle.enter();
-                self.build()?
-            };
-
-            handle.spawn(exporter);
-
-            recorder
-        } else {
-            let thread_name =
-                format!("metrics-exporter-prometheus-{}", self.exporter_config.as_type_str());
-
-            let runtime = runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| BuildError::FailedToCreateRuntime(e.to_string()))?;
-
-            let (recorder, exporter) = {
-                let _g = runtime.enter();
-                self.build()?
-            };
-
-            thread::Builder::new()
-                .name(thread_name)
-                .spawn(move || runtime.block_on(exporter))
-                .map_err(|e| BuildError::FailedToCreateRuntime(e.to_string()))?;
-
-            recorder
-        };
-
-        metrics::set_global_recorder(recorder)?;
-
-        Ok(())
-    }
-
     /// Builds the recorder and installs it globally, returning a handle to it.
     ///
     /// The handle can be used to generate valid Prometheus scrape endpoint payloads directly.
@@ -503,8 +283,8 @@ impl PrometheusBuilder {
     ///
     /// If there is an error while building the recorder, or installing the recorder, an error variant will be returned
     /// describing the error.
-    pub fn install_recorder(self) -> Result<PrometheusHandle, BuildError> {
-        let recorder = self.build_recorder();
+    pub fn install(self) -> Result<PrometheusHandle, BuildError> {
+        let recorder = self.build();
         let handle = recorder.handle();
 
         metrics::set_global_recorder(recorder)?;
@@ -512,97 +292,11 @@ impl PrometheusBuilder {
         Ok(handle)
     }
 
-    /// Builds the recorder and exporter and returns them both.
-    ///
-    /// In most cases, users should prefer to use [`install`][PrometheusBuilder::install] to create and install the
-    /// recorder and exporter automatically for them.  If a caller is combining recorders, or needs to schedule the
-    /// exporter to run in a particular way, this method, or [`build_recorder`][PrometheusBuilder::build_recorder],
-    /// provide the flexibility to do so.
-    ///
-    /// ## Panics
-    ///
-    /// This method must be called from within an existing Tokio runtime or it will panic.
-    ///
-    /// ## Errors
-    ///
-    /// If there is an error while building the recorder and exporter, an error variant will be returned describing the
-    /// error.
-    #[warn(clippy::too_many_lines)]
-    #[cfg(any(
-        feature = "http-listener",
-        feature = "push-gateway",
-        feature = "push-gateway-no-tls-provider"
-    ))]
-    #[cfg_attr(
-        docsrs,
-        doc(cfg(any(
-            feature = "http-listener",
-            feature = "push-gateway",
-            feature = "push-gateway-no-tls-provider"
-        )))
-    )]
-    #[cfg_attr(not(feature = "http-listener"), allow(unused_mut))]
-    pub fn build(mut self) -> Result<(PrometheusRecorder, ExporterFuture), BuildError> {
-        #[cfg(feature = "http-listener")]
-        let allowed_addresses = self.allowed_addresses.take();
-        let exporter_config = self.exporter_config.clone();
-        let upkeep_timeout = self.upkeep_timeout;
-
-        let recorder = self.build_recorder();
-        let handle = recorder.handle();
-
-        let recorder_handle = handle.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(upkeep_timeout).await;
-                recorder_handle.run_upkeep();
-            }
-        });
-
-        Ok((
-            recorder,
-            match exporter_config {
-                ExporterConfig::Unconfigured => Err(BuildError::MissingExporterConfiguration)?,
-
-                #[cfg(feature = "http-listener")]
-                ExporterConfig::HttpListener { destination } => match destination {
-                    super::ListenDestination::Tcp(listen_address) => {
-                        super::http_listener::new_http_listener(
-                            handle,
-                            listen_address,
-                            allowed_addresses,
-                        )?
-                    }
-                    #[cfg(feature = "uds-listener")]
-                    super::ListenDestination::Uds(listen_path) => {
-                        super::http_listener::new_http_uds_listener(handle, listen_path)?
-                    }
-                },
-
-                #[cfg(any(feature = "push-gateway", feature = "push-gateway-no-tls-provider"))]
-                ExporterConfig::PushGateway {
-                    endpoint,
-                    interval,
-                    username,
-                    password,
-                    use_http_post_method,
-                } => super::push_gateway::new_push_gateway(
-                    endpoint,
-                    interval,
-                    username,
-                    password,
-                    use_http_post_method,
-                    handle,
-                ),
-            },
-        ))
-    }
-
     /// Builds the recorder and returns it.
     ///
     /// The caller is responsible for ensuring that upkeep is run periodically. See the **Upkeep and maintenance**
     /// section in the top-level crate documentation for more information.
-    pub fn build_recorder(self) -> PrometheusRecorder {
+    pub fn build(self) -> PrometheusRecorder {
         self.build_with_clock(Clock::new())
     }
 
@@ -655,8 +349,7 @@ mod tests {
 
     #[test]
     fn test_render() {
-        let recorder =
-            PrometheusBuilder::new().set_quantiles(&[0.0, 1.0]).unwrap().build_recorder();
+        let recorder = PrometheusBuilder::new().set_quantiles(&[0.0, 1.0]).unwrap().build();
 
         let key = Key::from_name("basic_counter");
         let counter1 = recorder.register_counter(&key, &METADATA);
@@ -699,7 +392,7 @@ mod tests {
 
     #[test]
     fn test_render_recommended_naming_no_unit_or_description() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build_recorder();
+        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
 
         let key = Key::from_name("basic_counter");
         let counter = recorder.register_counter(&key, &METADATA);
@@ -715,7 +408,7 @@ mod tests {
     #[test]
     fn test_render_recommended_naming_with_unit_and_description() {
         // Note: we need to create a new recorder, as the render order is not deterministic
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build_recorder();
+        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
 
         let key_name = KeyName::from_const_str("counter_with_unit");
         let key = Key::from_name(key_name.clone());
@@ -736,7 +429,7 @@ mod tests {
 
     #[test]
     fn test_render_recommended_naming_manual_total_suffix_with_unit() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build_recorder();
+        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
         let key_name = KeyName::from_const_str("foo_total");
         let key = Key::from_name(key_name.clone());
         recorder.describe_counter(key_name, Some(Unit::Bytes), "Some help".into());
@@ -756,7 +449,7 @@ mod tests {
 
     #[test]
     fn test_render_recommended_naming_manual_counter_suffixes() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build_recorder();
+        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
         let key_name = KeyName::from_const_str("foo_bytes_total");
         let key = Key::from_name(key_name.clone());
         recorder.describe_counter(key_name, Some(Unit::Bytes), "Some help".into());
@@ -776,7 +469,7 @@ mod tests {
 
     #[test]
     fn test_render_recommended_naming_gauge_with_unit_in_name() {
-        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build_recorder();
+        let recorder = PrometheusBuilder::new().with_recommended_naming(true).build();
 
         let key_name = KeyName::from_const_str("gauge_with_unit_bytes");
         let key = Key::from_name(key_name.clone());
@@ -817,7 +510,7 @@ mod tests {
             .expect("bounds should not be empty")
             .set_buckets(&DEFAULT_VALUES[..])
             .expect("bounds should not be empty")
-            .build_recorder();
+            .build();
 
         let full_key = Key::from_name("metrics.testing_foo");
         let full_key_histo = recorder.register_histogram(&full_key, &METADATA);
@@ -1155,7 +848,7 @@ mod tests {
         let recorder = PrometheusBuilder::new()
             .add_global_label("foo", "foo")
             .add_global_label("foo", "bar")
-            .build_recorder();
+            .build();
         let key = Key::from_name("basic_counter");
         let counter1 = recorder.register_counter(&key, &METADATA);
         counter1.increment(42);
@@ -1169,7 +862,7 @@ mod tests {
 
     #[test]
     pub fn test_global_labels_overrides() {
-        let recorder = PrometheusBuilder::new().add_global_label("foo", "foo").build_recorder();
+        let recorder = PrometheusBuilder::new().add_global_label("foo", "foo").build();
 
         let key =
             Key::from_name("overridden").with_extra_labels(vec![Label::new("foo", "overridden")]);
@@ -1185,7 +878,7 @@ mod tests {
 
     #[test]
     pub fn test_sanitized_render() {
-        let recorder = PrometheusBuilder::new().add_global_label("foo:", "foo").build_recorder();
+        let recorder = PrometheusBuilder::new().add_global_label("foo:", "foo").build();
 
         let key_name = KeyName::from("yee_haw:lets go");
         let key = Key::from_name(key_name.clone())
