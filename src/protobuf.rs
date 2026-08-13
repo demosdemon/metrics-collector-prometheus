@@ -105,7 +105,7 @@ impl crate::render::MetricValue {
         };
         match self {
             Counter(value) => ProtobufMetricValue::Counter(pb::Counter {
-                #[expect(clippy::cast_precision_loss)]
+                #[allow(clippy::cast_precision_loss)]
                 value: Some(value as f64),
                 ..Default::default()
             }),
@@ -186,7 +186,8 @@ impl crate::render::NativeHistogram {
     }
 }
 
-#[expect(clippy::large_enum_variant, reason = "enum is inlined into intermediate callsites")]
+// The size discrepancy is acceptable because this enum is inlined into intermediate callsites.
+#[allow(clippy::large_enum_variant)]
 enum ProtobufMetricValue {
     Counter(pb::Counter),
     Gauge(pb::Gauge),

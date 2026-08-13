@@ -39,7 +39,7 @@
 //! Using the exporter is straightforward:
 //!
 //! ```no_run
-//! # use metrics_exporter_prometheus::PrometheusBuilder;
+//! # use metrics_collector_prometheus::PrometheusBuilder;
 //! // First, create a builder.
 //! //
 //! // The builder can configure many aspects of the exporter, such as changing the

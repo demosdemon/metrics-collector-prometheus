@@ -1,5 +1,5 @@
 use metrics::histogram;
-use metrics_exporter_prometheus::{NativeHistogramConfig, PrometheusBuilder};
+use metrics_collector_prometheus::{NativeHistogramConfig, PrometheusBuilder};
 use std::thread;
 use std::time::Duration;
 
@@ -9,11 +9,11 @@ fn main() {
         .with_http_listener(([127, 0, 0, 1], 9000))
         // Enable native histograms for specific request_duration metrics
         .set_native_histogram_for_metric(
-            metrics_exporter_prometheus::Matcher::Prefix("request_duration_api".to_string()),
+            metrics_collector_prometheus::Matcher::Prefix("request_duration_api".to_string()),
             NativeHistogramConfig::new(1.1, 160, 1e-9).unwrap(), // Finer granularity
         )
         .set_native_histogram_for_metric(
-            metrics_exporter_prometheus::Matcher::Prefix("response_size".to_string()),
+            metrics_collector_prometheus::Matcher::Prefix("response_size".to_string()),
             NativeHistogramConfig::new(1.1, 160, 1e-9).unwrap(), // Finer granularity
         );
 

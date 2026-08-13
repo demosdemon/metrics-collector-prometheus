@@ -7,7 +7,7 @@ use std::time::Duration;
 use metrics::{counter, gauge, histogram};
 use metrics::{describe_counter, describe_histogram};
 #[allow(unused_imports)]
-use metrics_exporter_prometheus::PrometheusBuilder;
+use metrics_collector_prometheus::PrometheusBuilder;
 #[allow(unused_imports)]
 use metrics_util::MetricKindMask;
 

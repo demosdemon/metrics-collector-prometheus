@@ -326,7 +326,8 @@ fn add_suffix_to_name(name: String, suffix: Option<&'static str>) -> String {
     }
 }
 
-#[expect(clippy::needless_pass_by_value, reason = "matches FnMut signature")]
+// Takes the value by move to match the FnMut signature render_metric expects.
+#[allow(clippy::needless_pass_by_value)]
 fn render_distribution_value(distribution: crate::Distribution) -> MetricValue {
     match &distribution {
         crate::Distribution::Summary(summary, quantiles, sum) => {
@@ -410,7 +411,7 @@ fn make_buckets(buckets: std::collections::BTreeMap<i32, u64>) -> (Vec<BucketSpa
     let mut first = true;
 
     for (i, count) in buckets {
-        #[expect(clippy::cast_possible_wrap)]
+        #[allow(clippy::cast_possible_wrap)]
         let count = count as i64;
 
         // Multiple spans with only small gaps in between are probably

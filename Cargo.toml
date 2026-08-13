@@ -1,15 +1,19 @@
 [package]
-name = "metrics-exporter-prometheus"
-version = "0.18.3"
+name = "metrics-collector-prometheus"
+version = "0.1.0"
 edition = "2018"
-rust-version = { workspace = true }
+resolver = "2"
+rust-version = "1.71.1"
 
-description = "A metrics-compatible exporter for sending metrics to Prometheus."
+description = "Collects Prometheus-compatible metrics and returns them as structured Rust values."
 license = "MIT AND Apache-2.0"
-authors = ["Toby Lawrence <toby@nuclearfurnace.com>"]
-repository = { workspace = true }
-homepage = { workspace = true }
-documentation = "https://docs.rs/metrics-exporter-prometheus"
+authors = [
+    "Toby Lawrence <toby@nuclearfurnace.com>",
+    "Brandon LeBlanc <brandon@leblanc.codes>",
+]
+repository = "https://github.com/demosdemon/metrics-collector-prometheus"
+homepage = "https://github.com/demosdemon/metrics-collector-prometheus"
+documentation = "https://docs.rs/metrics-collector-prometheus"
 readme = "README.md"
 
 categories = ["development-tools::debugging"]
@@ -40,41 +44,39 @@ _hyper-client = [
 ]
 
 [dependencies]
-base64 = { workspace = true }
-quanta = { workspace = true }
-thiserror = { workspace = true }
-evmap = { workspace = true }
-
-# Optional
-http-body-util = { workspace = true, optional = true }
-hyper = { workspace = true, optional = true }
-hyper-rustls = { workspace = true, optional = true }
-hyper-util = { workspace = true, optional = true }
-indexmap = { workspace = true }
-ipnet = { workspace = true, optional = true }
-metrics = { version = "^0.24.6", path = "../metrics" }
-metrics-util = { version = "^0.20", path = "../metrics-util", default-features = false, features = [
+base64 = { version = "0.22", default-features = false, features = ["std"] }
+evmap = { version = "11", default-features = false }
+indexmap = { version = "2.6", default-features = false, features = ["std"] }
+metrics = "^0.24.6"
+metrics-util = { version = "^0.20", default-features = false, features = [
     "recency",
     "registry",
     "storage",
 ] }
-rustls = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true }
-tracing = { workspace = true, optional = true }
+quanta = { version = "0.12", default-features = false }
+thiserror = { version = "2", default-features = false }
 
-# Protobuf support
+# Optional — transports and protobuf, removed in Tasks 3 and 4.
+http-body-util = { version = "0.1", default-features = false, optional = true }
+hyper = { version = "1.8", default-features = false, optional = true }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "rustls-native-certs"], optional = true }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "service", "client", "client-legacy", "http1"], optional = true }
+ipnet = { version = "2", default-features = false, features = ["std"], optional = true }
 mime = { version = "0.3", optional = true }
-prost = { workspace = true, optional = true }
-prost-types = { workspace = true, optional = true }
+prost = { version = "0.14", default-features = false, features = ["derive"], optional = true }
+prost-types = { version = "0.14", default-features = false, optional = true }
+rustls = { version = "0.23", default-features = false, optional = true }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "rt-multi-thread"], optional = true }
+tracing = { version = "0.1", default-features = false, optional = true }
 
 [dev-dependencies]
-proptest = { workspace = true }
-rand = { workspace = true }
-tracing = { workspace = true }
-tracing-subscriber = { workspace = true, features = ["fmt"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+rand = { version = "0.9", default-features = false, features = ["thread_rng"] }
+tracing = { version = "0.1", default-features = false }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 
 [build-dependencies]
-prost-build = { workspace = true, optional = true }
+prost-build = { version = "0.14", default-features = false, optional = true }
 
 [[example]]
 name = "native_histograms"

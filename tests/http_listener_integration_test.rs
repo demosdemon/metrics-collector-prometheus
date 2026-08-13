@@ -8,7 +8,7 @@ mod http_listener_test {
     };
     use hyper_util::client::legacy::{connect::HttpConnector, Client};
     use metrics::{Key, Label, Recorder};
-    use metrics_exporter_prometheus::PrometheusBuilder;
+    use metrics_collector_prometheus::PrometheusBuilder;
     use std::net::SocketAddr;
     use std::time::Duration;
     use tokio::net::TcpListener;

@@ -2,7 +2,7 @@ use std::thread;
 use std::time::Duration;
 
 use metrics::{counter, describe_counter, describe_histogram, gauge, histogram};
-use metrics_exporter_prometheus::PrometheusBuilder;
+use metrics_collector_prometheus::PrometheusBuilder;
 use metrics_util::MetricKindMask;
 
 use quanta::Clock;
