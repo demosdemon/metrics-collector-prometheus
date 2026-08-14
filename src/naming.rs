@@ -1,13 +1,15 @@
 //! Sanitization and naming policy for Prometheus metric names, label keys, and label values.
 
+use std::borrow::Cow;
+
 use metrics::Unit;
 
 /// Controls how [`exposition_name`] decorates a raw metric name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct NamingOptions {
     /// Suffix appended to counter families when absent, e.g. `Some("total")`.
-    pub counter_suffix: Option<&'static str>,
+    pub counter_suffix: Option<Cow<'static, str>>,
     /// Whether a registered unit contributes a suffix to the name.
     pub enable_unit_suffix: bool,
 }
@@ -15,17 +17,15 @@ pub struct NamingOptions {
 /// `Serialize`/`Deserialize` for [`NamingOptions`], hand-written rather than
 /// derived.
 ///
-/// `counter_suffix` is a `&'static str`: a derive would have `serde_derive`
-/// notice the `'static` lifetime in the field type and pin the generated
-/// impl to `Deserialize<'static>` instead of a generic `Deserialize<'de>`,
-/// which then fails to satisfy the generic bound `NamingOptions:
-/// Deserialize<'de>` needed everywhere this type is embedded (e.g. in
-/// [`MetricSnapshot`](crate::snapshot::MetricSnapshot)). Routing through an
-/// owned-`String` wire representation and leaking on deserialize -- the same
-/// trick `Box::leak` exists for -- sidesteps that. `NamingOptions` is small,
-/// infrequently deserialized configuration (one value per snapshot, not a
-/// per-sample hot path), so the leak is bounded by the number of distinct
-/// suffixes ever seen, not by sample volume.
+/// `counter_suffix` is a `Cow<'static, str>`: a derive would have
+/// `serde_derive` notice the `'static` lifetime in the field type and pin
+/// the generated impl to `Deserialize<'static>` instead of a generic
+/// `Deserialize<'de>`, which then fails to satisfy the generic bound
+/// `NamingOptions: Deserialize<'de>` needed everywhere this type is embedded
+/// (e.g. in [`MetricSnapshot`](crate::snapshot::MetricSnapshot)). Routing
+/// through an owned-`String` wire representation sidesteps that: a
+/// deserialized value always becomes `Cow::Owned`, which satisfies
+/// `Cow<'static, str>` without borrowing anything from the deserializer.
 #[cfg(feature = "serde")]
 mod naming_options_serde {
     use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ mod naming_options_serde {
     impl Serialize for NamingOptions {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             Repr {
-                counter_suffix: self.counter_suffix.map(str::to_owned),
+                counter_suffix: self.counter_suffix.as_deref().map(str::to_owned),
                 enable_unit_suffix: self.enable_unit_suffix,
             }
             .serialize(serializer)
@@ -55,7 +55,7 @@ mod naming_options_serde {
         fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let repr = Repr::deserialize(deserializer)?;
             Ok(NamingOptions {
-                counter_suffix: repr.counter_suffix.map(|s| &*Box::leak(s.into_boxed_str())),
+                counter_suffix: repr.counter_suffix.map(std::borrow::Cow::Owned),
                 enable_unit_suffix: repr.enable_unit_suffix,
             })
         }
@@ -65,7 +65,7 @@ mod naming_options_serde {
 impl NamingOptions {
     /// Prometheus conventions: `_total` on counters, unit suffixes enabled.
     pub fn prometheus() -> Self {
-        Self { counter_suffix: Some("total"), enable_unit_suffix: true }
+        Self { counter_suffix: Some(Cow::Borrowed("total")), enable_unit_suffix: true }
     }
 }
 
@@ -89,7 +89,7 @@ pub fn exposition_name(
         add_unit_if_missing(&mut buffer, unit);
     }
     if kind_is_counter {
-        if let Some(suffix) = opts.counter_suffix {
+        if let Some(suffix) = opts.counter_suffix.as_deref() {
             add_suffix_if_missing(&mut buffer, suffix);
         }
     }
@@ -286,6 +286,8 @@ fn valid_label_key_character(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use crate::naming::{
         exposition_label_key, exposition_name, sanitize_description, sanitize_label_key,
         sanitize_label_value, sanitize_metric_name, valid_label_key_character,
@@ -512,7 +514,10 @@ mod tests {
                 "http_request",
                 Some(Unit::Seconds),
                 true,
-                &NamingOptions { counter_suffix: Some("total"), enable_unit_suffix: false },
+                &NamingOptions {
+                    counter_suffix: Some(Cow::Borrowed("total")),
+                    enable_unit_suffix: false,
+                },
                 "http_request_total",
             ),
         ];

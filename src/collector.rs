@@ -146,7 +146,7 @@ impl Inner {
         crate::snapshot::build_snapshot(
             self.get_recent_metrics(),
             &self.read_handle(),
-            self.naming,
+            self.naming.clone(),
             // Read from configuration, not from sampled data -- see
             // DistributionBuilder::get_metric_kind for why.
             |name| self.distribution_builder.get_metric_kind(name),

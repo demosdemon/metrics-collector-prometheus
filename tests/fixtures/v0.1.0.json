@@ -45,6 +45,17 @@
           "value": {
             "gauge": 48233472.5
           }
+        },
+        {
+          "labels": [
+            {
+              "label": "host",
+              "value": "web-2"
+            }
+          ],
+          "value": {
+            "gauge": "NaN"
+          }
         }
       ]
     },
@@ -77,6 +88,26 @@
                 {
                   "quantile": 0.99,
                   "value": 0.098
+                }
+              ]
+            }
+          }
+        },
+        {
+          "labels": [
+            {
+              "label": "route",
+              "value": "/api/v1/legacy_overflow"
+            }
+          ],
+          "value": {
+            "summary": {
+              "sample_count": 5,
+              "sample_sum": "Infinity",
+              "quantiles": [
+                {
+                  "quantile": 0.5,
+                  "value": 1.0
                 }
               ]
             }

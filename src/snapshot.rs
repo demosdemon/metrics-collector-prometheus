@@ -208,7 +208,7 @@ pub enum MetricValue {
     /// A monotonically increasing counter, stored as a raw `u64` count.
     Counter(u64),
     /// A gauge that can go up and down.
-    Gauge(f64),
+    Gauge(#[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))] f64),
     /// A client-side computed summary with pre-calculated quantiles.
     Summary(Summary),
     /// A classic Prometheus histogram with fixed upper-bound buckets.
@@ -224,8 +224,10 @@ pub enum MetricValue {
 #[non_exhaustive]
 pub struct Quantile {
     /// The quantile rank in `[0.0, 1.0]` (e.g. `0.99` for the 99th percentile).
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub quantile: f64,
     /// The observed value at this quantile.
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub value: f64,
 }
 
@@ -245,6 +247,7 @@ pub struct Summary {
     /// Total number of observations.
     pub sample_count: u64,
     /// Sum of all observed values.
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub sample_sum: f64,
     /// Pre-computed quantile values.
     pub quantiles: Vec<Quantile>,
@@ -265,8 +268,18 @@ impl Summary {
 /// decode, because `f64`'s `Deserialize` rejects `null`. This is not a
 /// hypothetical for [`Bucket::upper_bound`](Bucket::upper_bound): the final
 /// bucket of every classic histogram this crate produces carries
-/// [`f64::INFINITY`] by design, so without this bridge no classic histogram
-/// could round-trip.
+/// [`f64::INFINITY`] by design.
+///
+/// It also is not confined to that one field. None of the other `f64`
+/// fields this bridge is applied to are validated against non-finite input
+/// on the write path: [`MetricValue::Gauge`] is set directly from a raw
+/// bit pattern with no check, [`Summary::sample_sum`] and
+/// [`ClassicHistogram::sample_sum`] accumulate with unchecked `+=`,
+/// [`NativeHistogram::sample_sum`] filters `NaN` but not infinity, and
+/// [`NativeHistogram::zero_threshold`] is only checked for `< 0.0`, which is
+/// `false` for both `NaN` and infinity. Every one of these is applied here
+/// for the same reason as `Bucket::upper_bound`: a `null` on the wire that
+/// cannot decode back.
 #[cfg(feature = "serde")]
 mod extended_f64_serde {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -338,6 +351,7 @@ pub struct ClassicHistogram {
     /// Total number of observations.
     pub sample_count: u64,
     /// Sum of all observed values.
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub sample_sum: f64,
     /// The histogram buckets, including the `+Inf` sentinel.
     pub buckets: Vec<Bucket>,
@@ -387,9 +401,11 @@ pub struct NativeHistogram {
     /// Total number of observations.
     pub sample_count: u64,
     /// Sum of all observed values.
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub sample_sum: f64,
     /// Observations with an absolute value at or below this threshold are
     /// counted in [`zero_count`](Self::zero_count) instead of a regular bucket.
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub zero_threshold: f64,
     /// The exponential schema controlling bucket boundaries (e.g. `3` for
     /// `2^(2^-3)` growth factor). Lower values produce wider buckets.
