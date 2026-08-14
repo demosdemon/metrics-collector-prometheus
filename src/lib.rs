@@ -86,10 +86,27 @@
 //!   *older* reader's deserializer fails with a hard `unknown variant` error on a payload
 //!   containing the new variant, rather than silently discarding the sample. See
 //!   `MetricValue`'s own documentation for why a fallback variant was rejected.
+//! - An unrecognized [`metrics::Unit`] string on [`MetricFamily::unit`](snapshot::MetricFamily::unit)
+//!   is also a hard error, and it fails the *entire* snapshot's deserialization, not just the one
+//!   family carrying it -- `Unit` has no fallback variant to fall back to.
 //!
 //! In short: a snapshot stored today always parses with a newer version of this crate; a
-//! *newer* snapshot parses with an older version only if it used no variant the older version
-//! lacks.
+//! *newer* snapshot parses with an older version only if it used no variant, and no unit, the
+//! older version lacks.
+//!
+//! **This contract holds only for self-describing formats** -- JSON, YAML, CBOR, and similar,
+//! where the wire format itself encodes each value's type. [`MetricValue::Gauge`](snapshot::MetricValue::Gauge)
+//! and every other non-finite-capable `f64` field ([`Bucket::upper_bound`](snapshot::Bucket::upper_bound),
+//! summary/histogram sums, and native-histogram thresholds) round-trip through a
+//! `#[serde(untagged)]` bridge that encodes a non-finite value as a string (`"NaN"`,
+//! `"Infinity"`, `"-Infinity"`) instead of a number, so the deserializer can accept either shape.
+//! `#[serde(untagged)]` requires `Deserializer::deserialize_any`, which non-self-describing
+//! binary formats -- `bincode`, `postcard`, `MessagePack` in its compact/non-human-readable
+//! mode -- do not implement. Against one of those, deserializing a `MetricSnapshot` **fails
+//! outright**, and, worse, *serializing* one **silently succeeds** while producing a byte
+//! stream whose per-value shape (number vs. string) depends on whether that particular value
+//! happened to be finite -- not a stable schema. Stick to a self-describing format for anything
+//! serialized with this crate's `serde` support.
 //!
 //! [metrics]: https://docs.rs/metrics/latest/metrics/
 #![deny(clippy::all)]

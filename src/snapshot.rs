@@ -310,6 +310,15 @@ impl Metric {
 /// variants that matter or serialize back out to content-free noise. Adding a
 /// **field** to an existing variant's payload, by contrast, is safe in both
 /// directions -- new fields are `#[serde(default)]`.
+///
+/// ## Self-describing formats only
+///
+/// [`Gauge`](Self::Gauge) and every other `f64` field reachable from this type encode a
+/// non-finite value (`NaN`/`±Infinity`) as a string instead of a number, which requires a
+/// self-describing wire format (JSON, YAML, CBOR) to deserialize. A non-self-describing binary
+/// format -- `bincode`, `postcard`, compact `MessagePack` -- fails to deserialize a value of this
+/// type, and serializing one *succeeds* while producing a stream whose per-value shape isn't
+/// stable. See the `serde` feature section on the crate root for the full explanation.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -318,6 +327,9 @@ pub enum MetricValue {
     /// A monotonically increasing counter, stored as a raw `u64` count.
     Counter(u64),
     /// A gauge that can go up and down.
+    ///
+    /// Serializes through a bridge that encodes a non-finite value as a string -- see
+    /// [`MetricValue`]'s "Self-describing formats only" section.
     Gauge(#[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))] f64),
     /// A client-side computed summary with pre-calculated quantiles.
     Summary(Summary),
