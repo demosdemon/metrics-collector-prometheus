@@ -664,6 +664,7 @@ mod tests {
     use std::collections::HashMap;
 
     use indexmap::IndexMap;
+    use proptest::prelude::*;
 
     use super::*;
     use crate::collector::{new_description_handles, Snapshot};
@@ -751,6 +752,45 @@ mod tests {
         assert_eq!(spans[0].offset, -2);
         assert_eq!(spans[0].length, 2);
         assert_eq!(deltas, vec![3, 2]); // 3, then 5-3=2
+    }
+
+    proptest! {
+        /// Spans and deltas must reconstruct the bucket map they encode.
+        ///
+        /// Indices are drawn from -30..30 (60 possible values) with 1 to 19
+        /// populated buckets, so consecutive gaps of 0 (contiguous), 1, 2, and
+        /// >2 buckets -- straddling the gap-merging threshold on both sides --
+        /// and negative bucket indices all occur across the generated cases,
+        /// not just incidentally as in the hand-written examples above.
+        #[test]
+        fn make_buckets_roundtrips(
+            raw in prop::collection::btree_map(-30i32..30, 1u64..1000, 1..20)
+        ) {
+            let (spans, deltas) = make_buckets(raw.clone());
+
+            // Decode independently of the encoder: walk the spans by hand,
+            // accumulating deltas into absolute counts bucket by bucket. This
+            // must not call back into make_buckets or any of its internals, or
+            // the round trip proves nothing.
+            let mut decoded = BTreeMap::new();
+            let mut index = 0i32;
+            let mut count = 0i64;
+            let mut delta_iter = deltas.iter();
+            for span in &spans {
+                index += span.offset;
+                for _ in 0..span.length {
+                    count += delta_iter.next().expect("delta for every bucket in a span");
+                    if count > 0 {
+                        #[allow(clippy::cast_sign_loss)]
+                        decoded.insert(index, count as u64);
+                    }
+                    index += 1;
+                }
+            }
+
+            prop_assert_eq!(decoded, raw);
+            prop_assert!(delta_iter.next().is_none(), "every delta must belong to a span");
+        }
     }
 
     #[test]
