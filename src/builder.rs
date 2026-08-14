@@ -317,7 +317,7 @@ mod tests {
     use metrics::{Key, Label, Recorder};
     use metrics_util::MetricKindMask;
 
-    use super::{Matcher, NamingOptions, PrometheusCollectorBuilder};
+    use super::{Matcher, NamingOptions, NativeHistogramConfig, PrometheusCollectorBuilder};
     use crate::snapshot::{Bucket, LabelPair, Metric, MetricFamily, MetricKind, MetricValue};
 
     static METADATA: metrics::Metadata =
@@ -818,5 +818,34 @@ mod tests {
         let default_snapshot = PrometheusCollectorBuilder::new().build().handle().collect();
         assert_eq!(default_snapshot.naming, NamingOptions::default());
         assert_ne!(default_snapshot.naming, NamingOptions::prometheus());
+    }
+
+    #[test]
+    fn native_histogram_configured_via_builder_collects_as_native_histogram() {
+        // End-to-end coverage for `set_native_histogram_for_metric`: nothing else in the
+        // suite drives this builder method through the recorder and `collect()`, so the
+        // chain from configuration to `MetricValue::NativeHistogram` was previously untested.
+        let config =
+            NativeHistogramConfig::new(2.0, 160, 0.001).expect("valid native histogram config");
+        let recorder = PrometheusCollectorBuilder::new()
+            .set_native_histogram_for_metric(Matcher::Full("native_test".to_owned()), config)
+            .build();
+
+        let key = Key::from_name("native_test");
+        let histogram = recorder.register_histogram(&key, &METADATA);
+        histogram.record(1.0);
+        histogram.record(2.0);
+        histogram.record(4.0);
+
+        let handle = recorder.handle();
+        let families = handle.collect().families;
+
+        let family = find_family(&families, "native_test");
+        assert_eq!(family.kind, MetricKind::Histogram);
+        assert_eq!(family.metrics.len(), 1);
+        match &family.metrics[0].value {
+            MetricValue::NativeHistogram(hist) => assert_eq!(hist.sample_count, 3),
+            other => panic!("expected NativeHistogram for native_test, got {:?}", other),
+        }
     }
 }
