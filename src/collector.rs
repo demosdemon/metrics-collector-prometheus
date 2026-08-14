@@ -280,4 +280,12 @@ impl CollectorHandle {
     pub fn run_upkeep(&self) {
         self.inner.run_upkeep();
     }
+
+    /// Runs [`run_upkeep`](Self::run_upkeep) on a background thread every
+    /// `interval`, until the returned guard is dropped.
+    ///
+    /// Note that dropping the guard blocks; see [`UpkeepGuard`](crate::UpkeepGuard).
+    pub fn spawn_upkeep(&self, interval: std::time::Duration) -> crate::upkeep::UpkeepGuard {
+        crate::upkeep::spawn(self.clone(), interval)
+    }
 }

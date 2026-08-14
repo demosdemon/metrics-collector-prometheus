@@ -59,11 +59,14 @@
 //!
 //! ## Upkeep and maintenance
 //!
-//! This crate performs no maintenance on your behalf: it spawns no background thread or asynchronous task of its
-//! own. Some internal data structures, such as histogram buckets, can grow over time and consume a large amount of
-//! memory if never pruned. Callers are responsible for keeping a handle to the recorder ([`CollectorHandle`]) and
-//! calling the [`run_upkeep`][CollectorHandle::run_upkeep] method at a regular interval to perform this
-//! maintenance.
+//! This crate performs no maintenance on your behalf automatically: it spawns no background thread or
+//! asynchronous task of its own during `build()` or `install()`. Some internal data structures, such as
+//! histogram buckets, can grow over time and consume a large amount of memory if never pruned. Callers are
+//! responsible for keeping a handle to the recorder ([`CollectorHandle`]) and calling the
+//! [`run_upkeep`][CollectorHandle::run_upkeep] method at a regular interval to perform this maintenance —
+//! either directly, or by handing the interval to [`spawn_upkeep`][CollectorHandle::spawn_upkeep], which
+//! runs it on a dedicated `std::thread` until the returned [`UpkeepGuard`] is dropped or
+//! [shut down](UpkeepGuard::shutdown).
 //!
 //! [metrics]: https://docs.rs/metrics/latest/metrics/
 //! [data model]: https://prometheus.io/docs/concepts/data_model/
@@ -83,9 +86,11 @@ mod native_histogram;
 pub mod naming;
 mod registry;
 pub mod snapshot;
+mod upkeep;
 
 pub use self::builder::PrometheusCollectorBuilder;
 pub use self::collector::{CollectorHandle, PrometheusCollector};
 pub use self::error::BuildError;
 pub use self::matcher::Matcher;
 pub use self::native_histogram::NativeHistogramConfig;
+pub use self::upkeep::UpkeepGuard;
