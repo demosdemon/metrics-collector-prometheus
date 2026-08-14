@@ -1,0 +1,180 @@
+{
+  "families": [
+    {
+      "name": "http_requests_total",
+      "help": "Total number of HTTP requests",
+      "unit": "count",
+      "kind": "counter",
+      "metrics": [
+        {
+          "labels": [
+            {
+              "label": "method",
+              "value": "GET"
+            },
+            {
+              "label": "status",
+              "value": "200"
+            }
+          ],
+          "value": {
+            "counter": 1027
+          }
+        },
+        {
+          "labels": [],
+          "value": {
+            "counter": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "process_resident_memory_bytes",
+      "help": "Resident memory size in bytes",
+      "unit": "bytes",
+      "kind": "gauge",
+      "metrics": [
+        {
+          "labels": [
+            {
+              "label": "host",
+              "value": "web-1"
+            }
+          ],
+          "value": {
+            "gauge": 48233472.5
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_duration_seconds",
+      "help": "Request duration",
+      "unit": "seconds",
+      "kind": "summary",
+      "metrics": [
+        {
+          "labels": [
+            {
+              "label": "route",
+              "value": "/api/v1/widgets"
+            }
+          ],
+          "value": {
+            "summary": {
+              "sample_count": 42,
+              "sample_sum": 13.5,
+              "quantiles": [
+                {
+                  "quantile": 0.5,
+                  "value": 0.012
+                },
+                {
+                  "quantile": 0.9,
+                  "value": 0.045
+                },
+                {
+                  "quantile": 0.99,
+                  "value": 0.098
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "http_response_size_bytes",
+      "help": "Response size distribution",
+      "kind": "histogram",
+      "metrics": [
+        {
+          "labels": [
+            {
+              "label": "route",
+              "value": "/api/v1/widgets"
+            }
+          ],
+          "value": {
+            "classic_histogram": {
+              "sample_count": 17,
+              "sample_sum": 5423.0,
+              "buckets": [
+                {
+                  "cumulative_count": 3,
+                  "upper_bound": 128.0
+                },
+                {
+                  "cumulative_count": 9,
+                  "upper_bound": 1024.0
+                },
+                {
+                  "cumulative_count": 15,
+                  "upper_bound": 8192.0
+                },
+                {
+                  "cumulative_count": 17,
+                  "upper_bound": "Infinity"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "grpc_latency_seconds",
+      "help": "gRPC call latency",
+      "unit": "seconds",
+      "kind": "histogram",
+      "metrics": [
+        {
+          "labels": [
+            {
+              "label": "service",
+              "value": "widgets.WidgetService"
+            }
+          ],
+          "value": {
+            "native_histogram": {
+              "sample_count": 9,
+              "sample_sum": 3.75,
+              "zero_threshold": 0.0001,
+              "schema": 3,
+              "zero_count": 1,
+              "positive_spans": [
+                {
+                  "offset": 0,
+                  "length": 2
+                },
+                {
+                  "offset": 3,
+                  "length": 1
+                }
+              ],
+              "positive_deltas": [
+                1,
+                1,
+                2
+              ],
+              "negative_spans": [
+                {
+                  "offset": -1,
+                  "length": 1
+                }
+              ],
+              "negative_deltas": [
+                1
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "naming": {
+    "counter_suffix": "total",
+    "enable_unit_suffix": true
+  }
+}

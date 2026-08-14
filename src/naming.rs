@@ -12,6 +12,56 @@ pub struct NamingOptions {
     pub enable_unit_suffix: bool,
 }
 
+/// `Serialize`/`Deserialize` for [`NamingOptions`], hand-written rather than
+/// derived.
+///
+/// `counter_suffix` is a `&'static str`: a derive would have `serde_derive`
+/// notice the `'static` lifetime in the field type and pin the generated
+/// impl to `Deserialize<'static>` instead of a generic `Deserialize<'de>`,
+/// which then fails to satisfy the generic bound `NamingOptions:
+/// Deserialize<'de>` needed everywhere this type is embedded (e.g. in
+/// [`MetricSnapshot`](crate::snapshot::MetricSnapshot)). Routing through an
+/// owned-`String` wire representation and leaking on deserialize -- the same
+/// trick `Box::leak` exists for -- sidesteps that. `NamingOptions` is small,
+/// infrequently deserialized configuration (one value per snapshot, not a
+/// per-sample hot path), so the leak is bounded by the number of distinct
+/// suffixes ever seen, not by sample volume.
+#[cfg(feature = "serde")]
+mod naming_options_serde {
+    use serde::{Deserialize, Serialize};
+
+    use super::NamingOptions;
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    struct Repr {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        counter_suffix: Option<String>,
+        #[serde(default)]
+        enable_unit_suffix: bool,
+    }
+
+    impl Serialize for NamingOptions {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            Repr {
+                counter_suffix: self.counter_suffix.map(str::to_owned),
+                enable_unit_suffix: self.enable_unit_suffix,
+            }
+            .serialize(serializer)
+        }
+    }
+
+    impl<'de> Deserialize<'de> for NamingOptions {
+        fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let repr = Repr::deserialize(deserializer)?;
+            Ok(NamingOptions {
+                counter_suffix: repr.counter_suffix.map(|s| &*Box::leak(s.into_boxed_str())),
+                enable_unit_suffix: repr.enable_unit_suffix,
+            })
+        }
+    }
+}
+
 impl NamingOptions {
     /// Prometheus conventions: `_total` on counters, unit suffixes enabled.
     pub fn prometheus() -> Self {

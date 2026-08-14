@@ -14,8 +14,38 @@ use crate::naming::sanitize_metric_name;
 use crate::naming::NamingOptions;
 use crate::native_histogram::NativeHistogram as NativeHistogramAccumulator;
 
+/// Bridges `metrics::Unit`, which implements no serde traits, through its
+/// string form. [`metrics::Unit::as_str`] and [`metrics::Unit::from_string`]
+/// round-trip, so the wire representation is the unit's canonical name (e.g.
+/// `"seconds"`) rather than a derived enum encoding.
+#[cfg(feature = "serde")]
+mod unit_serde {
+    use metrics::Unit;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    // serde's `with = "unit_serde"` calling convention always passes a
+    // reference to the field, so this can't take `Option<Unit>` by value or
+    // `unit: Option<&Unit>` as clippy::pedantic would otherwise prefer.
+    #[allow(clippy::ref_option, clippy::trivially_copy_pass_by_ref)]
+    pub fn serialize<S: Serializer>(unit: &Option<Unit>, s: S) -> Result<S::Ok, S::Error> {
+        unit.as_ref().map(Unit::as_str).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Unit>, D::Error> {
+        let raw = Option::<String>::deserialize(d)?;
+        match raw {
+            None => Ok(None),
+            Some(s) => Unit::from_string(&s)
+                .map(Some)
+                .ok_or_else(|| serde::de::Error::custom(format!("unknown unit: {s}"))),
+        }
+    }
+}
+
 /// An owned, ordered snapshot of every metric held by the collector.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct MetricSnapshot {
     /// The metric families, sorted by `(name, kind)`.
@@ -26,6 +56,7 @@ pub struct MetricSnapshot {
     pub families: Vec<MetricFamily>,
     /// The naming options configured on the builder, so exposition-time
     /// decoration does not require plumbing configuration separately.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub naming: NamingOptions,
 }
 
@@ -61,6 +92,8 @@ impl<'a> IntoIterator for &'a MetricSnapshot {
 
 /// A single label key-value pair attached to a metric sample.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct LabelPair {
     /// The label name (e.g. `"method"`).
@@ -100,6 +133,8 @@ impl LabelPair {
 /// by `(name, kind)` via the derived [`Ord`], so reordering these variants
 /// would silently change collection order for callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum MetricKind {
     /// A monotonically increasing counter.
@@ -115,14 +150,21 @@ pub enum MetricKind {
 /// A named group of metrics that share the same metric name, help text, and
 /// value type — corresponding to a single Prometheus `MetricFamily`.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct MetricFamily {
     /// The sanitized metric name, including any applicable suffix (e.g.
     /// `"http_requests_total"`).
     pub name: String,
     /// The `HELP` description, if one was registered.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
     pub help: Option<String>,
     /// The registered unit, if one was provided at registration.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, with = "unit_serde", skip_serializing_if = "Option::is_none")
+    )]
     pub unit: Option<metrics::Unit>,
     /// The Prometheus metric type of this family.
     pub kind: MetricKind,
@@ -140,6 +182,8 @@ impl MetricFamily {
 
 /// A single time-series sample: a set of labels and a typed value.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct Metric {
     /// Labels that identify this particular time series.
@@ -157,6 +201,8 @@ impl Metric {
 
 /// The typed payload of a metric sample.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum MetricValue {
     /// A monotonically increasing counter, stored as a raw `u64` count.
@@ -173,6 +219,8 @@ pub enum MetricValue {
 
 /// A single quantile measurement within a [`Summary`].
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct Quantile {
     /// The quantile rank in `[0.0, 1.0]` (e.g. `0.99` for the 99th percentile).
@@ -190,6 +238,8 @@ impl Quantile {
 
 /// A Prometheus summary: pre-computed quantiles plus total count and sum.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct Summary {
     /// Total number of observations.
@@ -207,14 +257,68 @@ impl Summary {
     }
 }
 
+/// Bridges an `f64` that may be non-finite through a representation that
+/// survives JSON.
+///
+/// JSON has no `Infinity`/`NaN` token, so `serde_json`'s default `f64`
+/// encoding writes `null` for a non-finite value -- which then fails to
+/// decode, because `f64`'s `Deserialize` rejects `null`. This is not a
+/// hypothetical for [`Bucket::upper_bound`](Bucket::upper_bound): the final
+/// bucket of every classic histogram this crate produces carries
+/// [`f64::INFINITY`] by design, so without this bridge no classic histogram
+/// could round-trip.
+#[cfg(feature = "serde")]
+mod extended_f64_serde {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    // serde's `with = "extended_f64_serde"` calling convention always passes
+    // a reference to the field, so this can't take `f64` by value as
+    // clippy::pedantic would otherwise prefer.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    pub fn serialize<S: Serializer>(value: &f64, s: S) -> Result<S::Ok, S::Error> {
+        if value.is_finite() {
+            value.serialize(s)
+        } else if value.is_nan() {
+            "NaN".serialize(s)
+        } else if value.is_sign_negative() {
+            "-Infinity".serialize(s)
+        } else {
+            "Infinity".serialize(s)
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            Number(f64),
+            Text(String),
+        }
+        match Repr::deserialize(d)? {
+            Repr::Number(n) => Ok(n),
+            Repr::Text(s) => match s.as_str() {
+                "Infinity" => Ok(f64::INFINITY),
+                "-Infinity" => Ok(f64::NEG_INFINITY),
+                "NaN" => Ok(f64::NAN),
+                other => {
+                    Err(serde::de::Error::custom(format!("invalid float literal: {other}")))
+                }
+            },
+        }
+    }
+}
+
 /// A single bucket in a classic histogram.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct Bucket {
     /// Cumulative count of observations that fall at or below [`upper_bound`](Self::upper_bound).
     pub cumulative_count: u64,
     /// The inclusive upper bound of this bucket. The final bucket uses
     /// [`f64::INFINITY`] to represent the `+Inf` boundary.
+    #[cfg_attr(feature = "serde", serde(with = "extended_f64_serde"))]
     pub upper_bound: f64,
 }
 
@@ -227,6 +331,8 @@ impl Bucket {
 
 /// A classic (fixed-bucket) Prometheus histogram.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct ClassicHistogram {
     /// Total number of observations.
@@ -251,6 +357,8 @@ impl ClassicHistogram {
 ///
 /// [nhd]: https://docs.google.com/document/d/1cLNv3aufPZb3fNfaJgdCRBnkiEEMBufqCMm1Yj7LSEI
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct BucketSpan {
     /// Signed offset from the expected next bucket index to the start of this
@@ -272,6 +380,8 @@ impl BucketSpan {
 /// Native histograms use a logarithmic bucket scheme defined by a `schema`
 /// exponent, with sparse encoding via [`BucketSpan`]s and delta-encoded counts.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct NativeHistogram {
     /// Total number of observations.
