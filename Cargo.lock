@@ -265,7 +265,6 @@ dependencies = [
  "metrics-util",
  "proptest",
  "quanta",
- "rand",
  "serde",
  "serde_json",
  "thiserror",

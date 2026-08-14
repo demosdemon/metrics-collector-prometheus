@@ -9,13 +9,14 @@ cargo clippy --all-features --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-CI (`.github/workflows/ci.yml`) runs the same checks, plus `cargo check` on the
-declared `rust-version` (1.71.1), `cargo machete`, and `cargo semver-checks`.
-Match the crate's declared `rust-version` to the MSRV job's pinned toolchain
-if either one changes — they must stay consistent.
+CI (`.github/workflows/ci.yml`) runs the same checks, plus `cargo doc
+--no-deps --all-features` with `RUSTDOCFLAGS=-D warnings`, `cargo check` on
+the declared `rust-version` (1.71.1), `cargo machete`, and
+`cargo semver-checks`. Match the crate's declared `rust-version` to the MSRV
+job's pinned toolchain if either one changes — they must stay consistent.
 
-`cargo fmt --all --check` runs against upstream's inherited formatting; run it
-before adding new code so new work doesn't compound the existing drift.
+`cargo fmt --all --check` runs against this fork's own `rustfmt.toml`, and is
+clean on `main`. Run it before sending a change so it stays that way.
 
 ## Upstream sync process
 
@@ -28,7 +29,7 @@ when upstream makes one.
 
 ### What can receive upstream fixes
 
-The `upstream` git remote points at `metrics-rs/metrics`. Four upstream files
+The `upstream` git remote points at `metrics-rs/metrics`. Six upstream files
 cover the logic this fork kept:
 
 | Upstream path | This fork's equivalent | What it covers |
@@ -37,10 +38,19 @@ cover the logic this fork kept:
 | `metrics-exporter-prometheus/src/native_histogram.rs` | `src/native_histogram.rs` | Native histogram bucketing |
 | `metrics-exporter-prometheus/src/registry.rs` | `src/registry.rs` | Metric registry and recorder wiring |
 | `metrics-exporter-prometheus/src/formatting.rs` | `src/naming.rs` | Name/label/description sanitization (this fork dropped the exposition-line-writing half of `formatting.rs`; only the sanitization functions have a live counterpart) |
+| `metrics-exporter-prometheus/src/recorder.rs` | `src/collector.rs` and `src/snapshot.rs` | `Inner::get_recent_metrics`, the idle-eviction loop, `drain_histograms_to_distributions`, and the `Recorder` impl carry over to `src/collector.rs` nearly verbatim. `render_to_write`'s three-way counters/gauges/distributions walk — resolving each family's help text, unit, and type before emitting per-metric output — is the direct ancestor of `build_snapshot`/`render_metric` in `src/snapshot.rs`, retargeted to build structured `MetricFamily`/`Metric` values instead of writing Prometheus text lines |
+| `metrics-exporter-prometheus/src/common.rs` | `src/matcher.rs` and `src/collector.rs` | `Matcher` and `LabelSet::from_key_and_global`, both retained nearly verbatim. `LabelSet::from_key_and_global` is some of the most bug-prone retained logic, since it merges per-metric and global labels |
 
-Fixes to exposition, protobuf, the HTTP listener, or the push gateway
-(`render.rs`, `protobuf.rs`, and the transport/listener modules) don't apply —
+Fixes to protobuf encoding, the HTTP listener, or the push gateway
+(`protobuf.rs` and the `exporter/` transport/listener modules) don't apply —
 this fork has no code in those areas to receive them.
+
+`src/snapshot.rs::make_buckets` is a deliberate exception to the table above:
+it is *not* descended from `protobuf.rs`'s own `make_buckets`, even though
+the two converge on the same output. Per `NOTICE`, it is an independent
+transcription of `client_golang`'s Go implementation, so an upstream Rust fix
+to `protobuf.rs::make_buckets` does not automatically apply to it — check a
+`client_golang` fix and an upstream `protobuf.rs` fix against it separately.
 
 ### Why the comparison is manual, not scripted
 
@@ -66,7 +76,9 @@ git log --oneline <last-synced-commit>..upstream/main -- \
     metrics-exporter-prometheus/src/distribution.rs \
     metrics-exporter-prometheus/src/native_histogram.rs \
     metrics-exporter-prometheus/src/registry.rs \
-    metrics-exporter-prometheus/src/formatting.rs
+    metrics-exporter-prometheus/src/formatting.rs \
+    metrics-exporter-prometheus/src/recorder.rs \
+    metrics-exporter-prometheus/src/common.rs
 ```
 
 Replace `<last-synced-commit>` with the value recorded in the sync log below.

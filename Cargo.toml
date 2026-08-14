@@ -7,10 +7,7 @@ rust-version = "1.71.1"
 
 description = "Collects Prometheus-compatible metrics and returns them as structured Rust values."
 license = "MIT AND Apache-2.0"
-authors = [
-    "Toby Lawrence <toby@nuclearfurnace.com>",
-    "Brandon LeBlanc <brandon@leblanc.codes>",
-]
+authors = ["Brandon LeBlanc <brandon@leblanc.codes>"]
 repository = "https://github.com/demosdemon/metrics-collector-prometheus"
 homepage = "https://github.com/demosdemon/metrics-collector-prometheus"
 documentation = "https://docs.rs/metrics-collector-prometheus"
@@ -38,7 +35,6 @@ thiserror = { version = "2", default-features = false }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-rand = { version = "0.9", default-features = false, features = ["thread_rng"] }
 serde_json = "1"
 
 [package.metadata.docs.rs]

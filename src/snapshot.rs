@@ -44,6 +44,38 @@ mod unit_serde {
 }
 
 /// An owned, ordered snapshot of every metric held by the collector.
+///
+/// # A sharp edge: the by-value `IntoIterator` takes `naming` with it
+///
+/// [`MetricSnapshot`]'s by-value [`IntoIterator`] impl moves the whole snapshot to build its
+/// iterator, so a `for family in snapshot` loop moves `snapshot` -- including
+/// [`naming`](Self::naming) -- before the loop body runs.
+/// `naming::exposition_name(&family.name, family.unit, .., &snapshot.naming)` cannot be called
+/// from inside that loop: `snapshot` is already gone.
+///
+/// Iterate `&snapshot` instead -- the `&MetricSnapshot` impl below borrows and yields
+/// `&MetricFamily`, leaving `snapshot.naming` reachable for the whole loop:
+///
+/// ```
+/// use metrics_collector_prometheus::naming::exposition_name;
+/// use metrics_collector_prometheus::snapshot::{MetricKind, MetricSnapshot};
+///
+/// fn decorated_names(snapshot: &MetricSnapshot) -> Vec<String> {
+///     let mut names = Vec::new();
+///     for family in snapshot {
+///         names.push(exposition_name(
+///             &family.name,
+///             family.unit,
+///             family.kind == MetricKind::Counter,
+///             &snapshot.naming,
+///         ));
+///     }
+///     names
+/// }
+/// ```
+///
+/// Or clone `naming` out before the loop, if consuming the families by value is what's
+/// actually wanted.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
