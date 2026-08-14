@@ -1,0 +1,10 @@
+# Configuration for `cargo release` (https://github.com/crate-ci/cargo-release).
+#
+# This crate is a standalone repository, not a member of the upstream
+# `metrics-rs/metrics` workspace, so the workspace's `pre-release-replacements`
+# for `CHANGELOG.md` don't apply here: this crate's changelog doesn't carry the
+# `Unreleased` / `ReleaseDate` / `<!-- next-header -->` placeholders that
+# mechanism rewrites. Until this crate adopts that placeholder convention,
+# each release's changelog entry is written by hand before tagging.
+sign-commit = true
+sign-tag = true
