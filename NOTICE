@@ -1,8 +1,11 @@
 metrics-collector-prometheus
 
 This product is a fork of `metrics-exporter-prometheus`, from the `metrics`
-project at https://github.com/metrics-rs/metrics, forked at commit
-fe888be5a213c27e6e606ee1d2cdc571fb590f2f.
+project at https://github.com/metrics-rs/metrics.
+
+It derives from upstream commit bf1729badcde1f10dd1c7abeea5c26ac2a2153f2,
+together with a structured-output change developed alongside this fork that
+has not been merged upstream.
 
 Copyright (c) Toby Lawrence and the `metrics` contributors.
 Licensed under the MIT license; see LICENSE-MIT.
