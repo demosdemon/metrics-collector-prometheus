@@ -1,0 +1,28 @@
+metrics-collector-prometheus
+
+This product is a fork of `metrics-exporter-prometheus`, from the `metrics`
+project at https://github.com/metrics-rs/metrics, forked at commit
+fe888be5a213c27e6e606ee1d2cdc571fb590f2f.
+
+Copyright (c) Toby Lawrence and the `metrics` contributors.
+Licensed under the MIT license; see LICENSE-MIT.
+
+The fork retains the metric collection and aggregation machinery and removes
+all export paths: the text exposition format, the protobuf encoder, the HTTP
+listener, and the push gateway.
+
+---
+
+Portions of the native histogram implementation derive from
+`prometheus/client_golang` (https://github.com/prometheus/client_golang),
+which is licensed under the Apache License, Version 2.0; see LICENSE-APACHE.
+
+Specifically:
+
+  * `src/native_histogram.rs` — the NATIVE_HISTOGRAM_BOUNDS table, transcribed
+    from the Go implementation.
+  * `src/snapshot.rs` — the `make_buckets` span and delta encoder, which
+    follows the same algorithm and gap-merging threshold as the Go
+    `makeBuckets`.
+
+Copyright (c) The Prometheus Authors.
