@@ -1,7 +1,7 @@
 {
   "families": [
     {
-      "name": "http_requests_total",
+      "name": "http_requests",
       "help": "Total number of HTTP requests",
       "unit": "count",
       "kind": "counter",
@@ -30,7 +30,7 @@
       ]
     },
     {
-      "name": "process_resident_memory_bytes",
+      "name": "process_resident_memory",
       "help": "Resident memory size in bytes",
       "unit": "bytes",
       "kind": "gauge",
@@ -60,7 +60,7 @@
       ]
     },
     {
-      "name": "request_duration_seconds",
+      "name": "request_duration",
       "help": "Request duration",
       "unit": "seconds",
       "kind": "summary",
@@ -155,7 +155,7 @@
       ]
     },
     {
-      "name": "grpc_latency_seconds",
+      "name": "grpc_latency",
       "help": "gRPC call latency",
       "unit": "seconds",
       "kind": "histogram",
