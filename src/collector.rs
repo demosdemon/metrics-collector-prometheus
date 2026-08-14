@@ -285,19 +285,34 @@ impl CollectorHandle {
     /// 3. **Labels within a metric**, by label key.
     ///
     /// Two collections of the same underlying state, taken back to back,
-    /// compare equal:
+    /// compare equal -- and the order itself is the specific ascending sort
+    /// above, not merely *some* consistent order:
     ///
     /// ```
     /// use metrics_collector_prometheus::PrometheusCollectorBuilder;
     ///
     /// let recorder = PrometheusCollectorBuilder::new().build();
     /// metrics::with_local_recorder(&recorder, || {
-    ///     metrics::counter!("requests", "tier" => "b").increment(1);
-    ///     metrics::counter!("requests", "tier" => "a").increment(2);
+    ///     metrics::counter!("zebra", "tier" => "b").increment(1);
+    ///     metrics::counter!("zebra", "tier" => "a").increment(2);
+    ///     metrics::counter!("apple").increment(1);
     /// });
     ///
     /// let handle = recorder.handle();
-    /// assert_eq!(handle.collect(), handle.collect(), "collect() is deterministic");
+    /// let snapshot = handle.collect();
+    /// assert_eq!(snapshot, handle.collect(), "collect() is deterministic");
+    ///
+    /// // Level 1: families sort by name -- "apple" before "zebra", regardless
+    /// // of registration order.
+    /// let names: Vec<&str> = snapshot.families.iter().map(|f| f.name.as_str()).collect();
+    /// assert_eq!(names, vec!["apple", "zebra"]);
+    ///
+    /// // Levels 2 and 3: within "zebra", metrics sort by their (already
+    /// // key-sorted) label vector, so tier="a" comes before tier="b" even
+    /// // though "b" was registered first.
+    /// let zebra = &snapshot.families[1];
+    /// let tiers: Vec<&str> = zebra.metrics.iter().map(|m| m.labels[0].value.as_str()).collect();
+    /// assert_eq!(tiers, vec!["a", "b"]);
     /// ```
     pub fn collect(&self) -> MetricSnapshot {
         self.inner.collect()
@@ -313,10 +328,25 @@ impl CollectorHandle {
     /// [`spawn_upkeep`](Self::spawn_upkeep) to run it on a dedicated thread.
     ///
     /// ```
+    /// use metrics_collector_prometheus::snapshot::MetricValue;
     /// use metrics_collector_prometheus::PrometheusCollectorBuilder;
     ///
-    /// let handle = PrometheusCollectorBuilder::new().build().handle();
+    /// let recorder = PrometheusCollectorBuilder::new().build();
+    /// let handle = recorder.handle();
+    /// metrics::with_local_recorder(&recorder, || {
+    ///     metrics::histogram!("latency").record(1.0);
+    /// });
+    ///
+    /// // `collect` (below) drains the same buffered samples on its own, so this
+    /// // call has no effect this example can observe in isolation -- that
+    /// // redundancy is exactly why a process that collects regularly needs
+    /// // nothing else. Its actual purpose is bounding memory when `collect`
+    /// // is *not* called for a while, which a synchronous example can't show.
     /// handle.run_upkeep();
+    ///
+    /// let snapshot = handle.collect();
+    /// let family = snapshot.families.iter().find(|f| f.name == "latency").unwrap();
+    /// assert!(matches!(family.metrics[0].value, MetricValue::Summary(_)));
     /// ```
     pub fn run_upkeep(&self) {
         self.inner.run_upkeep();

@@ -55,17 +55,18 @@ impl PrometheusCollectorBuilder {
         }
     }
 
-    /// Sets the quantiles to use when rendering histograms.
+    /// Sets the quantiles used to collect histograms as
+    /// [`MetricValue::Summary`](crate::snapshot::MetricValue::Summary).
     ///
     /// Quantiles represent a scale of 0 to 1, where percentiles represent a scale of 1 to 100, so a quantile of 0.99 is
-    /// the 99th percentile, and a quantile of 0.99 is the 99.9th percentile.
+    /// the 99th percentile, and a quantile of 0.999 is the 99.9th percentile.
     ///
-    /// Defaults to a hard-coded set of quantiles: 0.0, 0.5, 0.9, 0.95, 0.99, 0.999, and 1.0. This means that all
-    /// histograms will be exposed as Prometheus summaries.
+    /// Defaults to a hard-coded set of quantiles: 0.0, 0.5, 0.9, 0.95, 0.99, 0.999, and 1.0. This means every
+    /// histogram is collected as a [`MetricValue::Summary`](crate::snapshot::MetricValue::Summary) by default.
     ///
     /// If buckets are set (via [`set_buckets`][Self::set_buckets] or
-    /// [`set_buckets_for_metric`][Self::set_buckets_for_metric]) then all histograms will be exposed as summaries
-    /// instead.
+    /// [`set_buckets_for_metric`][Self::set_buckets_for_metric]) then those histograms are collected as
+    /// [`MetricValue::ClassicHistogram`](crate::snapshot::MetricValue::ClassicHistogram) instead.
     ///
     /// ## Errors
     ///
@@ -126,10 +127,12 @@ impl PrometheusCollectorBuilder {
         self
     }
 
-    /// Sets the buckets to use when rendering histograms.
+    /// Sets the buckets used to collect histograms as
+    /// [`MetricValue::ClassicHistogram`](crate::snapshot::MetricValue::ClassicHistogram).
     ///
-    /// Buckets values represent the higher bound of each buckets.  If buckets are set, then all histograms will be
-    /// rendered as true Prometheus histograms, instead of summaries.
+    /// Bucket values represent the upper bound of each bucket. If buckets are set, every histogram is collected as a
+    /// [`MetricValue::ClassicHistogram`](crate::snapshot::MetricValue::ClassicHistogram), instead of a
+    /// [`MetricValue::Summary`](crate::snapshot::MetricValue::Summary).
     ///
     /// ## Errors
     ///
@@ -153,18 +156,18 @@ impl PrometheusCollectorBuilder {
         self
     }
 
-    /// Sets the bucket for a specific pattern.
+    /// Sets the buckets used to collect histograms matching a specific pattern as
+    /// [`MetricValue::ClassicHistogram`](crate::snapshot::MetricValue::ClassicHistogram).
     ///
     /// The match pattern can be a full match (equality), prefix match, or suffix match.  The matchers are applied in
     /// that order if two or more matchers would apply to a single metric.  That is to say, if a full match and a prefix
     /// match applied to a metric, the full match would win, and if a prefix match and a suffix match applied to a
     /// metric, the prefix match would win.
     ///
-    /// Buckets values represent the higher bound of each buckets.  If buckets are set, then any histograms that match
-    /// will be rendered as true Prometheus histograms, instead of summaries.
-    ///
-    /// This option changes the observer's output of histogram-type metric into summaries.  It only affects matching
-    /// metrics if [`set_buckets`][Self::set_buckets] was not used.
+    /// Bucket values represent the upper bound of each bucket. A matching histogram is collected as a
+    /// [`MetricValue::ClassicHistogram`](crate::snapshot::MetricValue::ClassicHistogram) instead of a
+    /// [`MetricValue::Summary`](crate::snapshot::MetricValue::Summary), overriding
+    /// [`set_buckets`][Self::set_buckets] for metrics this pattern matches.
     ///
     /// ## Errors
     ///
@@ -207,10 +210,11 @@ impl PrometheusCollectorBuilder {
 
     /// Sets the idle timeout for metrics.
     ///
-    /// If a metric hasn't been updated within this timeout, it will be removed from the registry and in turn removed
-    /// from the normal scrape output until the metric is emitted again.  This behavior is driven by requests to
-    /// generate rendered output, and so metrics will not be removed unless a request has been made recently enough to
-    /// prune the idle metrics.
+    /// If a metric hasn't been updated within this timeout, it is removed from the registry and, in turn, stops
+    /// appearing in the [`MetricSnapshot`](crate::snapshot::MetricSnapshot) that
+    /// [`CollectorHandle::collect`](crate::CollectorHandle::collect) returns -- until the metric is emitted again.
+    /// Eviction is driven by calls to `collect()`, so a metric is not actually removed until a collection happens
+    /// recently enough to notice it has gone idle.
     ///
     /// Further, the metric kind "mask" configures which metrics will be considered by the idle timeout.  If the kind of
     /// a metric being considered for idle timeout is not of a kind represented by the mask, it will not be affected,
