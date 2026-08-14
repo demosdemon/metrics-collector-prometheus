@@ -23,6 +23,10 @@ use crate::CollectorHandle;
 /// dropped during an unrelated unwind. [`shutdown`](Self::shutdown) surfaces
 /// that outcome instead, for callers that can act on it.
 #[derive(Debug)]
+#[non_exhaustive]
+#[must_use = "dropping this guard immediately stops upkeep: `handle.spawn_upkeep(interval);` with \
+              no binding spawns the thread and then joins it right back, so upkeep never runs. \
+              Bind it to a variable that lives as long as upkeep should run."]
 pub struct UpkeepGuard {
     stop: Option<SyncSender<()>>,
     thread: Option<JoinHandle<()>>,
