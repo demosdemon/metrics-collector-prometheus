@@ -43,10 +43,14 @@ its internal structured representation promoted to the public API.
 
 ```rust
 use metrics_collector_prometheus::naming::{exposition_name, NamingOptions};
+use metrics_collector_prometheus::snapshot::MetricKind;
 use metrics_collector_prometheus::PrometheusCollectorBuilder;
 
-// Installs the process-global `metrics::Recorder`. Call this once.
+// Installs the process-global `metrics::Recorder`. Call this once. `with_naming` is what
+// makes `snapshot.naming` below carry Prometheus's `_total`/unit-suffix conventions --
+// without it, the builder defaults to decorating nothing.
 let handle = PrometheusCollectorBuilder::new()
+    .with_naming(NamingOptions::prometheus())
     .install()
     .expect("failed to install collector");
 
@@ -59,15 +63,23 @@ let family = &snapshot.families[0];
 // Names and labels are raw: no suffix has been added.
 assert_eq!(family.name, "http_requests");
 
-// Decorate on demand, only when you actually need Prometheus's naming rules.
+// Decorate on demand, only when you actually need Prometheus's naming rules. Take
+// `kind_is_counter` from the family's actual kind and the options from `snapshot.naming` --
+// never hardcode `true` or build a fresh `NamingOptions`, or a gauge copying this idiom
+// would silently pick up a `_total` suffix it should never get.
 assert_eq!(
-    exposition_name(&family.name, family.unit, true, &NamingOptions::prometheus()),
+    exposition_name(
+        &family.name,
+        family.unit,
+        family.kind == MetricKind::Counter,
+        &snapshot.naming,
+    ),
     "http_requests_total",
 );
 ```
 
-Add `default-features = false, features = ["serde"]` to serialize a `MetricSnapshot`
-instead. Full API docs, including the ordering guarantee and the upkeep contract, are on
+Add `features = ["serde"]` to serialize a `MetricSnapshot` instead. Full API docs,
+including the ordering guarantee and the upkeep contract, are on
 [docs.rs][docs].
 
 ## Divergences from `metrics-exporter-prometheus`

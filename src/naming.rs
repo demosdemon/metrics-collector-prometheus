@@ -87,11 +87,14 @@ impl Default for NamingOptions {
     }
 }
 
-/// Applies Prometheus naming conventions to a raw, already-sanitized name.
+/// Sanitizes `raw` and applies Prometheus naming conventions to it.
 ///
-/// [`MetricFamily::name`](crate::snapshot::MetricFamily::name) holds only the sanitized raw
-/// name -- no unit suffix, no `_total`. This function adds both on demand, controlled by
-/// `opts`.
+/// [`MetricFamily::name`](crate::snapshot::MetricFamily::name) already holds a sanitized name --
+/// no unit suffix, no `_total` -- so sanitizing it again here is a no-op: [`sanitize_metric_name`]
+/// is idempotent. This function sanitizes unconditionally anyway, which costs collector output
+/// nothing and makes it safe to call directly on a hand-built or deserialized `MetricFamily`
+/// whose `name` was never validated. Beyond sanitizing, this function adds a unit suffix and a
+/// counter suffix on demand, controlled by `opts`.
 ///
 /// **The unit is inserted before a known suffix, not appended.** A counter named
 /// `http_request` with `Unit::Seconds` and [`NamingOptions::prometheus`]'s `_total` suffix
@@ -101,10 +104,31 @@ impl Default for NamingOptions {
 /// ```
 /// use metrics::Unit;
 /// use metrics_collector_prometheus::naming::{exposition_name, NamingOptions};
+/// use metrics_collector_prometheus::snapshot::MetricKind;
+/// use metrics_collector_prometheus::PrometheusCollectorBuilder;
 ///
-/// let opts = NamingOptions::prometheus();
+/// // A recorder built with Prometheus naming, so `snapshot.naming` below actually carries
+/// // the `_total`/unit-suffix configuration this example then applies.
+/// let recorder =
+///     PrometheusCollectorBuilder::new().with_naming(NamingOptions::prometheus()).build();
+/// metrics::with_local_recorder(&recorder, || {
+///     metrics::describe_counter!("http_request", Unit::Seconds, "");
+///     metrics::counter!("http_request").increment(1);
+/// });
+///
+/// let snapshot = recorder.handle().collect();
+/// let family = &snapshot.families[0];
+///
+/// // `kind_is_counter` and the options both come from the snapshot itself, not from a
+/// // hardcoded `true` or a freshly built `NamingOptions` -- the flag must match the
+/// // family's actual kind, or a gauge picks up a `_total` suffix it should never get.
 /// assert_eq!(
-///     exposition_name("http_request", Some(Unit::Seconds), true, &opts),
+///     exposition_name(
+///         &family.name,
+///         family.unit,
+///         family.kind == MetricKind::Counter,
+///         &snapshot.naming,
+///     ),
 ///     "http_request_seconds_total",
 /// );
 /// ```
@@ -114,7 +138,7 @@ pub fn exposition_name(
     kind_is_counter: bool,
     opts: &NamingOptions,
 ) -> String {
-    let mut buffer = String::from(raw);
+    let mut buffer = sanitize_metric_name(raw);
     if let (true, Some(unit)) = (opts.enable_unit_suffix, unit) {
         add_unit_if_missing(&mut buffer, unit);
     }

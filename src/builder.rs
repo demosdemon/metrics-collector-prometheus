@@ -317,7 +317,7 @@ mod tests {
     use metrics::{Key, Label, Recorder};
     use metrics_util::MetricKindMask;
 
-    use super::{Matcher, PrometheusCollectorBuilder};
+    use super::{Matcher, NamingOptions, PrometheusCollectorBuilder};
     use crate::snapshot::{Bucket, LabelPair, Metric, MetricFamily, MetricKind, MetricValue};
 
     static METADATA: metrics::Metadata =
@@ -802,5 +802,21 @@ mod tests {
         let families = handle.collect().families;
         assert_eq!(families.len(), 1);
         assert_counter(&families, "overridden", &[("foo", "overridden")], 1);
+    }
+
+    #[test]
+    fn with_naming_is_carried_through_to_the_snapshot() {
+        // Nothing else in the suite reads `MetricSnapshot::naming` -- without this test,
+        // `with_naming` could silently become a no-op and every other test would still pass.
+        let recorder =
+            PrometheusCollectorBuilder::new().with_naming(NamingOptions::prometheus()).build();
+        let snapshot = recorder.handle().collect();
+        assert_eq!(snapshot.naming, NamingOptions::prometheus());
+
+        // And the default builder must NOT coincidentally match `prometheus()`, or the
+        // assertion above would pass even with the wrong value plumbed through.
+        let default_snapshot = PrometheusCollectorBuilder::new().build().handle().collect();
+        assert_eq!(default_snapshot.naming, NamingOptions::default());
+        assert_ne!(default_snapshot.naming, NamingOptions::prometheus());
     }
 }

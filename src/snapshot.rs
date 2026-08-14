@@ -196,24 +196,45 @@ pub enum MetricKind {
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct MetricFamily {
-    /// The sanitized metric name -- **raw**, with no unit suffix or counter
-    /// suffix applied.
+    /// The metric name -- **raw**, with no unit suffix or counter suffix applied.
     ///
-    /// Collection preserves what it was told; decoration is a separate,
-    /// explicit step. Call [`naming::exposition_name`](crate::naming::exposition_name)
-    /// with a [`NamingOptions`] to get the name Prometheus expects:
+    /// Collector output always sanitizes this to be a valid Prometheus identifier before
+    /// storing it here -- but that sanitization is a property of *collection*, not an
+    /// invariant [`MetricFamily::new`](Self::new) enforces. A hand-built or deserialized
+    /// `MetricFamily` can carry an unsanitized `name`, which is exactly why
+    /// [`naming::exposition_name`](crate::naming::exposition_name) sanitizes on every call
+    /// rather than trusting this field. Decoration -- the unit suffix, the counter suffix --
+    /// is a separate, explicit step regardless. Call `exposition_name` with a
+    /// [`NamingOptions`] to get the name Prometheus expects:
     ///
     /// ```
     /// use metrics::Unit;
     /// use metrics_collector_prometheus::naming::{exposition_name, NamingOptions};
-    /// use metrics_collector_prometheus::snapshot::{MetricFamily, MetricKind};
+    /// use metrics_collector_prometheus::snapshot::MetricKind;
+    /// use metrics_collector_prometheus::PrometheusCollectorBuilder;
     ///
-    /// let mut family = MetricFamily::new("http_requests", MetricKind::Counter);
-    /// family.unit = Some(Unit::Seconds);
+    /// let recorder =
+    ///     PrometheusCollectorBuilder::new().with_naming(NamingOptions::prometheus()).build();
+    /// metrics::with_local_recorder(&recorder, || {
+    ///     metrics::describe_counter!("http_requests", Unit::Seconds, "");
+    ///     metrics::counter!("http_requests").increment(1);
+    /// });
+    ///
+    /// let snapshot = recorder.handle().collect();
+    /// let family = &snapshot.families[0];
     ///
     /// assert_eq!(family.name, "http_requests");
+    ///
+    /// // `kind_is_counter` and the options come from the family and the snapshot itself --
+    /// // never a hardcoded `true` or a freshly built `NamingOptions` -- or a gauge copying
+    /// // this idiom would silently pick up a `_total` suffix it should never get.
     /// assert_eq!(
-    ///     exposition_name(&family.name, family.unit, true, &NamingOptions::prometheus()),
+    ///     exposition_name(
+    ///         &family.name,
+    ///         family.unit,
+    ///         family.kind == MetricKind::Counter,
+    ///         &snapshot.naming,
+    ///     ),
     ///     "http_requests_seconds_total",
     /// );
     /// ```
