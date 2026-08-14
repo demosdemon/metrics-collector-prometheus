@@ -237,9 +237,10 @@ fn valid_label_key_character(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use crate::naming::{
-        exposition_name, sanitize_description, sanitize_label_key, sanitize_label_value,
-        sanitize_metric_name, valid_label_key_character, valid_label_key_start_character,
-        valid_metric_name_character, valid_metric_name_start_character, NamingOptions,
+        exposition_label_key, exposition_name, sanitize_description, sanitize_label_key,
+        sanitize_label_value, sanitize_metric_name, valid_label_key_character,
+        valid_label_key_start_character, valid_metric_name_character,
+        valid_metric_name_start_character, NamingOptions,
     };
     use proptest::prelude::*;
 
@@ -278,6 +279,22 @@ mod tests {
             let result = sanitize_label_key(input);
             assert_eq!(expected, &result);
         }
+    }
+
+    #[test]
+    fn exposition_label_key_discriminates_ordering() {
+        // "::foobar" does NOT start with "__" -- both leading characters are
+        // colons, which are invalid in a label key. Sanitization replaces
+        // each colon with an underscore, and only THEN does the result begin
+        // with "__". This input is load-bearing: it is the only kind of case
+        // that can tell "sanitize, then check" apart from "check, then
+        // sanitize" -- an input that already starts with "__" (like
+        // "__foobar") is invariant under both orderings, since
+        // sanitize_label_key never touches underscores. Do not replace this
+        // with a case that already starts with "__"; it would stop verifying
+        // the ordering.
+        assert_eq!(sanitize_label_key("::foobar"), "__foobar");
+        assert_eq!(exposition_label_key("::foobar"), "___foobar");
     }
 
     #[test]
