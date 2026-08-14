@@ -6,7 +6,7 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum BuildError {
     /// Installing the recorder did not succeed.
-    #[error("failed to install exporter as global recorder: {0}")]
+    #[error("failed to install collector as global recorder: {0}")]
     FailedToSetGlobalRecorder(#[from] SetRecorderError<PrometheusCollector>),
 
     /// Bucket bounds or quantiles were empty.

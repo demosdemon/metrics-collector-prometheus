@@ -6,7 +6,7 @@ use quanta::Instant;
 
 pub type GenerationalAtomicStorage = GenerationalStorage<AtomicStorage>;
 
-/// Atomic metric storage for the prometheus exporter.
+/// Atomic metric storage used by the collector.
 #[derive(Debug)]
 pub struct AtomicStorage;
 

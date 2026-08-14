@@ -190,8 +190,8 @@ impl Inner {
 /// A Prometheus recorder.
 ///
 /// Most users will not need to interact directly with the recorder, and can simply deal with the
-/// builder methods on [`PrometheusCollectorBuilder`](crate::PrometheusCollectorBuilder) for building and installing
-/// the recorder/exporter.
+/// builder methods on [`PrometheusCollectorBuilder`](crate::PrometheusCollectorBuilder) for
+/// building and installing it.
 #[derive(Debug)]
 pub struct PrometheusCollector {
     inner: Arc<Inner>,
@@ -271,12 +271,53 @@ impl CollectorHandle {
     /// Takes a snapshot of the metrics held by the recorder, along with their
     /// descriptions, and returns a structured, deterministically ordered
     /// representation of that data.
+    ///
+    /// # Ordering
+    ///
+    /// The result is sorted at three levels, and every level is required for
+    /// the whole to be deterministic:
+    ///
+    /// 1. **Families**, by `(name, kind)` -- see
+    ///    [`MetricSnapshot::families`](crate::snapshot::MetricSnapshot::families).
+    /// 2. **Metrics within a family**, by the metric's label vector *after*
+    ///    that vector is itself sorted by level 3 -- so the key is a pure
+    ///    function of label content, not of registration order.
+    /// 3. **Labels within a metric**, by label key.
+    ///
+    /// Two collections of the same underlying state, taken back to back,
+    /// compare equal:
+    ///
+    /// ```
+    /// use metrics_collector_prometheus::PrometheusCollectorBuilder;
+    ///
+    /// let recorder = PrometheusCollectorBuilder::new().build();
+    /// metrics::with_local_recorder(&recorder, || {
+    ///     metrics::counter!("requests", "tier" => "b").increment(1);
+    ///     metrics::counter!("requests", "tier" => "a").increment(2);
+    /// });
+    ///
+    /// let handle = recorder.handle();
+    /// assert_eq!(handle.collect(), handle.collect(), "collect() is deterministic");
+    /// ```
     pub fn collect(&self) -> MetricSnapshot {
         self.inner.collect()
     }
 
     /// Performs upkeeping operations to ensure metrics held by recorder are up-to-date and do not
     /// grow unboundedly.
+    ///
+    /// Nothing calls this for you. [`collect`](Self::collect) also performs it as a side effect,
+    /// so a process that collects regularly needs nothing else -- but a process that collects
+    /// rarely, or not at all, accumulates rolling-summary data indefinitely until something
+    /// calls this. Either call it on your own schedule, or use
+    /// [`spawn_upkeep`](Self::spawn_upkeep) to run it on a dedicated thread.
+    ///
+    /// ```
+    /// use metrics_collector_prometheus::PrometheusCollectorBuilder;
+    ///
+    /// let handle = PrometheusCollectorBuilder::new().build().handle();
+    /// handle.run_upkeep();
+    /// ```
     pub fn run_upkeep(&self) {
         self.inner.run_upkeep();
     }

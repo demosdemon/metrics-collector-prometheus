@@ -2,9 +2,10 @@
 //!
 //! The types in this module mirror the Prometheus data model (metric families,
 //! individual metrics with labels, and typed values) without being tied to a
-//! specific wire format. They serve as an intermediate representation that can
-//! be converted into protobuf, text exposition, or consumed directly by
-//! application code via [`CollectorHandle::collect`].
+//! specific wire format. This crate does not itself render text exposition or
+//! protobuf output -- these types are the product. A caller who wants either wire
+//! format encodes a [`MetricSnapshot`] into it. Obtain one via
+//! [`CollectorHandle::collect`].
 //!
 //! [`CollectorHandle::collect`]: crate::CollectorHandle::collect
 
@@ -51,8 +52,26 @@ pub struct MetricSnapshot {
     /// The metric families, sorted by `(name, kind)`.
     ///
     /// `name` alone is **not** a unique key: the same name may be registered as
-    /// more than one kind, in which case each appears as its own family.
-    /// Collecting these into a map keyed by name discards data.
+    /// more than one kind, in which case each appears as its own family. The
+    /// obvious `families.into_iter().map(|f| (f.name, f)).collect::<HashMap<_,
+    /// _>>()` silently drops one of them on collision. Key by `(name, kind)`
+    /// instead, or, if only one kind is ever expected for a given name, assert
+    /// on the count rather than indexing straight into a map.
+    ///
+    /// ```
+    /// use metrics_collector_prometheus::PrometheusCollectorBuilder;
+    ///
+    /// let recorder = PrometheusCollectorBuilder::new().build();
+    /// metrics::with_local_recorder(&recorder, || {
+    ///     metrics::counter!("ambiguous").increment(1);
+    ///     metrics::gauge!("ambiguous").set(1.0);
+    /// });
+    ///
+    /// let snapshot = recorder.handle().collect();
+    /// let matching: Vec<_> =
+    ///     snapshot.families.iter().filter(|f| f.name == "ambiguous").collect();
+    /// assert_eq!(matching.len(), 2, "name is not a unique key; kind disambiguates");
+    /// ```
     pub families: Vec<MetricFamily>,
     /// The naming options configured on the builder, so exposition-time
     /// decoration does not require plumbing configuration separately.
@@ -91,6 +110,29 @@ impl<'a> IntoIterator for &'a MetricSnapshot {
 }
 
 /// A single label key-value pair attached to a metric sample.
+///
+/// `label` and `value` hold **raw** user data, exactly as recorded through the
+/// `metrics` facade -- the same rawness contract as
+/// [`MetricFamily::name`](MetricFamily::name). Nothing here replaces an invalid
+/// character or escapes a quote. [`exposition_label`](Self::exposition_label) and
+/// [`exposition_value`](Self::exposition_value) sanitize for Prometheus on
+/// demand; a consumer targeting a different wire format uses the fields
+/// directly and is never forced to undo Prometheus-specific escaping.
+///
+/// ```
+/// use metrics_collector_prometheus::snapshot::LabelPair;
+///
+/// let pair = LabelPair::new("__reserved", "a\"b");
+///
+/// // Raw values are preserved -- this is the point.
+/// assert_eq!(pair.label, "__reserved");
+/// assert_eq!(pair.value, "a\"b");
+///
+/// // Sanitized on demand: a leading `__` gains a third underscore (Prometheus
+/// // reserves that prefix for itself), and the quote is escaped.
+/// assert_eq!(pair.exposition_label(), "___reserved");
+/// assert_eq!(pair.exposition_value(), "a\\\"b");
+/// ```
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -154,8 +196,29 @@ pub enum MetricKind {
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub struct MetricFamily {
-    /// The sanitized metric name, including any applicable suffix (e.g.
-    /// `"http_requests_total"`).
+    /// The sanitized metric name -- **raw**, with no unit suffix or counter
+    /// suffix applied.
+    ///
+    /// Collection preserves what it was told; decoration is a separate,
+    /// explicit step. Call [`naming::exposition_name`](crate::naming::exposition_name)
+    /// with a [`NamingOptions`] to get the name Prometheus expects:
+    ///
+    /// ```
+    /// use metrics::Unit;
+    /// use metrics_collector_prometheus::naming::{exposition_name, NamingOptions};
+    /// use metrics_collector_prometheus::snapshot::{MetricFamily, MetricKind};
+    ///
+    /// let mut family = MetricFamily::new("http_requests", MetricKind::Counter);
+    /// family.unit = Some(Unit::Seconds);
+    ///
+    /// assert_eq!(family.name, "http_requests");
+    /// assert_eq!(
+    ///     exposition_name(&family.name, family.unit, true, &NamingOptions::prometheus()),
+    ///     "http_requests_seconds_total",
+    /// );
+    /// ```
+    ///
+    /// A consumer targeting a different wire format uses this field directly.
     pub name: String,
     /// The `HELP` description, if one was registered.
     #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "Option::is_none"))]
@@ -200,6 +263,32 @@ impl Metric {
 }
 
 /// The typed payload of a metric sample.
+///
+/// `#[non_exhaustive]`, so adding a variant is not a breaking change to code that
+/// matches on it -- with a wildcard arm, which `#[non_exhaustive]` requires. It
+/// is not a breaking change on the `serde` wire going forward either, but an
+/// **older** reader encountering a variant it does not know about fails to
+/// deserialize with a hard `unknown variant` error, rather than silently
+/// dropping the sample:
+///
+/// ```
+/// # #[cfg(feature = "serde")]
+/// # fn demo() {
+/// use metrics_collector_prometheus::snapshot::MetricValue;
+///
+/// let err = serde_json::from_str::<MetricValue>(r#"{"state_set":{"a":1}}"#).unwrap_err();
+/// assert!(err.to_string().contains("unknown variant"), "got: {err}");
+/// # }
+/// # #[cfg(feature = "serde")]
+/// # demo();
+/// ```
+///
+/// A hard error was chosen deliberately over a `#[serde(other)]` fallback
+/// variant: `#[serde(other)]` requires a unit variant, and every variant here
+/// but one carries a payload, so a fallback would either fail anyway on the
+/// variants that matter or serialize back out to content-free noise. Adding a
+/// **field** to an existing variant's payload, by contrast, is safe in both
+/// directions -- new fields are `#[serde(default)]`.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]

@@ -144,7 +144,9 @@ impl PrometheusCollectorBuilder {
     }
 
     /// Sets how [`exposition_name`](crate::naming::exposition_name) decorates
-    /// names for callers that ask for it. Does not affect collected names.
+    /// names for callers that ask for it. Does not affect collected names --
+    /// [`MetricFamily::name`](crate::snapshot::MetricFamily::name) is always raw.
+    /// Defaults to [`NamingOptions::default`], which decorates nothing.
     #[must_use]
     pub fn with_naming(mut self, naming: NamingOptions) -> Self {
         self.naming = naming;
@@ -188,8 +190,10 @@ impl PrometheusCollectorBuilder {
     /// match applied to a metric, the full match would win, and if a prefix match and a suffix match applied to a
     /// metric, the prefix match would win.
     ///
-    /// Native histograms use exponential buckets and take precedence over regular histograms and summaries.
-    /// They are only supported in the protobuf format.
+    /// Native histograms use exponential buckets and take precedence over regular histograms and
+    /// summaries. Collection represents them as
+    /// [`MetricValue::NativeHistogram`](crate::snapshot::MetricValue::NativeHistogram); turning
+    /// that into a wire format is left to the caller.
     #[must_use]
     pub fn set_native_histogram_for_metric(
         mut self,
@@ -221,7 +225,7 @@ impl PrometheusCollectorBuilder {
         self
     }
 
-    /// Adds a global label to this exporter.
+    /// Adds a global label to this collector.
     ///
     /// Global labels are applied to all metrics.  Labels defined on the metric key itself have precedence over any
     /// global labels.  If this method is called multiple times, the latest value for a given label key will be used.
@@ -236,17 +240,19 @@ impl PrometheusCollectorBuilder {
         self
     }
 
-    /// Builds the recorder and installs it globally, returning a handle to it.
+    /// Builds the recorder, installs it as the global [`metrics::Recorder`], and returns a
+    /// handle to it.
     ///
-    /// The handle can be used to generate valid Prometheus scrape endpoint payloads directly.
+    /// The handle's [`collect`](CollectorHandle::collect) method returns a structured
+    /// [`MetricSnapshot`](crate::snapshot::MetricSnapshot) -- this crate does not render it to
+    /// any wire format.
     ///
-    /// The caller is responsible for ensuring that upkeep is run periodically. See the **Upkeep and maintenance**
-    /// section in the top-level crate documentation for more information.
+    /// The caller is responsible for driving upkeep; see [`CollectorHandle::run_upkeep`] and
+    /// [`CollectorHandle::spawn_upkeep`].
     ///
     /// ## Errors
     ///
-    /// If there is an error while building the recorder, or installing the recorder, an error variant will be returned
-    /// describing the error.
+    /// Returns an error if a global recorder has already been installed.
     pub fn install(self) -> Result<CollectorHandle, BuildError> {
         let recorder = self.build();
         let handle = recorder.handle();
@@ -258,8 +264,9 @@ impl PrometheusCollectorBuilder {
 
     /// Builds the recorder and returns it.
     ///
-    /// The caller is responsible for ensuring that upkeep is run periodically. See the **Upkeep and maintenance**
-    /// section in the top-level crate documentation for more information.
+    /// This does not install it as the global recorder, and it does not start any background
+    /// work. The caller is responsible for driving upkeep; see
+    /// [`CollectorHandle::run_upkeep`] and [`CollectorHandle::spawn_upkeep`].
     pub fn build(self) -> PrometheusCollector {
         self.build_with_clock(Clock::new())
     }

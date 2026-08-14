@@ -63,7 +63,8 @@ mod naming_options_serde {
 }
 
 impl NamingOptions {
-    /// Prometheus conventions: `_total` on counters, unit suffixes enabled.
+    /// Prometheus conventions: `_total` on counters, unit suffixes enabled --
+    /// unlike [`NamingOptions::default`], which decorates nothing.
     pub fn prometheus() -> Self {
         Self { counter_suffix: Some(Cow::Borrowed("total")), enable_unit_suffix: true }
     }
@@ -71,13 +72,42 @@ impl NamingOptions {
 
 impl Default for NamingOptions {
     /// Decorates nothing, so a caller who has not considered naming gets the
-    /// raw name back rather than a silently modified one.
+    /// raw name back rather than a silently modified one -- unlike
+    /// [`NamingOptions::prometheus`], which opts into a `_total` counter
+    /// suffix and unit suffixes.
+    ///
+    /// ```
+    /// use metrics_collector_prometheus::naming::NamingOptions;
+    ///
+    /// assert_eq!(NamingOptions::default().counter_suffix, None);
+    /// assert_eq!(NamingOptions::prometheus().counter_suffix.as_deref(), Some("total"));
+    /// ```
     fn default() -> Self {
         Self { counter_suffix: None, enable_unit_suffix: false }
     }
 }
 
 /// Applies Prometheus naming conventions to a raw, already-sanitized name.
+///
+/// [`MetricFamily::name`](crate::snapshot::MetricFamily::name) holds only the sanitized raw
+/// name -- no unit suffix, no `_total`. This function adds both on demand, controlled by
+/// `opts`.
+///
+/// **The unit is inserted before a known suffix, not appended.** A counter named
+/// `http_request` with `Unit::Seconds` and [`NamingOptions::prometheus`]'s `_total` suffix
+/// becomes `http_request_seconds_total`, not `http_request_total_seconds`. The same splice
+/// applies when the raw name already ends in `_sum`, `_count`, or `_bucket`.
+///
+/// ```
+/// use metrics::Unit;
+/// use metrics_collector_prometheus::naming::{exposition_name, NamingOptions};
+///
+/// let opts = NamingOptions::prometheus();
+/// assert_eq!(
+///     exposition_name("http_request", Some(Unit::Seconds), true, &opts),
+///     "http_request_seconds_total",
+/// );
+/// ```
 pub fn exposition_name(
     raw: &str,
     unit: Option<Unit>,
