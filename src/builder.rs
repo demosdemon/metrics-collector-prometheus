@@ -347,7 +347,12 @@ mod tests {
         )
     }
 
-    fn assert_counter(families: &[MetricFamily], name: &str, labels: &[(&str, &str)], expected: u64) {
+    fn assert_counter(
+        families: &[MetricFamily],
+        name: &str,
+        labels: &[(&str, &str)],
+        expected: u64,
+    ) {
         let family = find_family(families, name);
         assert_eq!(family.kind, MetricKind::Counter);
         let metric = find_metric(family, labels);

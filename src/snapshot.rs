@@ -402,9 +402,7 @@ mod extended_f64_serde {
                 "Infinity" => Ok(f64::INFINITY),
                 "-Infinity" => Ok(f64::NEG_INFINITY),
                 "NaN" => Ok(f64::NAN),
-                other => {
-                    Err(serde::de::Error::custom(format!("invalid float literal: {other}")))
-                }
+                other => Err(serde::de::Error::custom(format!("invalid float literal: {other}"))),
             },
         }
     }
@@ -962,7 +960,8 @@ mod tests {
         let (mut wr, rd) = new_description_handles();
         wr.publish();
 
-        let result = build_snapshot(snapshot, &rd, NamingOptions::default(), |_| MetricKind::Histogram);
+        let result =
+            build_snapshot(snapshot, &rd, NamingOptions::default(), |_| MetricKind::Histogram);
 
         // Families are ordered by (name, kind), not by which map they were
         // drained from: "c" < "g" < "z" happens to also read as counter,
@@ -988,7 +987,8 @@ mod tests {
         );
         wr.publish();
 
-        let result = build_snapshot(snapshot, &rd, NamingOptions::default(), |_| MetricKind::Histogram);
+        let result =
+            build_snapshot(snapshot, &rd, NamingOptions::default(), |_| MetricKind::Histogram);
         let family = result.families.first().expect("one gauge family");
         assert_eq!(family.kind, MetricKind::Gauge);
         assert_eq!(family.unit, Some(metrics::Unit::Bytes));

@@ -8,10 +8,8 @@ fn sample() -> MetricSnapshot {
     let mut family = MetricFamily::new("http_request", MetricKind::Counter);
     family.help = Some("Requests served".to_owned());
     family.unit = Some(metrics::Unit::Seconds);
-    family.metrics = vec![Metric::new(
-        vec![LabelPair::new("region", "us")],
-        MetricValue::Counter(7),
-    )];
+    family.metrics =
+        vec![Metric::new(vec![LabelPair::new("region", "us")], MetricValue::Counter(7))];
     MetricSnapshot::new(vec![family], Default::default())
 }
 
@@ -41,9 +39,8 @@ fn unknown_field_is_ignored() {
 
 #[test]
 fn unknown_variant_is_a_hard_error() {
-    let err = serde_json::from_str::<MetricValue>(r#"{"state_set":{"a":1}}"#)
-        .unwrap_err()
-        .to_string();
+    let err =
+        serde_json::from_str::<MetricValue>(r#"{"state_set":{"a":1}}"#).unwrap_err().to_string();
     assert!(err.contains("unknown variant"), "got: {}", err);
 }
 
