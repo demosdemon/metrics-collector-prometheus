@@ -636,21 +636,27 @@ impl NativeHistogramConfig {
     /// A new configuration, or an error if parameters are invalid.
     ///
     /// # Errors
-    /// Returns an error if `bucket_factor` is not greater than 1.0, `max_buckets` is 0,
-    /// or `zero_threshold` is negative.
+    /// Returns [`crate::BuildError::InvalidNativeHistogramConfig`] if `bucket_factor` is not
+    /// greater than 1.0, `max_buckets` is 0, or `zero_threshold` is negative.
     pub fn new(
         bucket_factor: f64,
         max_buckets: u32,
         zero_threshold: f64,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, crate::BuildError> {
         if bucket_factor <= 1.0 {
-            return Err("bucket_factor must be greater than 1.0");
+            return Err(crate::BuildError::InvalidNativeHistogramConfig(
+                "bucket_factor must be greater than 1.0",
+            ));
         }
         if max_buckets == 0 {
-            return Err("max_buckets must be greater than 0");
+            return Err(crate::BuildError::InvalidNativeHistogramConfig(
+                "max_buckets must be greater than 0",
+            ));
         }
         if zero_threshold < 0.0 {
-            return Err("zero_threshold must be non-negative");
+            return Err(crate::BuildError::InvalidNativeHistogramConfig(
+                "zero_threshold must be non-negative",
+            ));
         }
 
         Ok(Self { bucket_factor, max_buckets, zero_threshold })
@@ -1138,5 +1144,17 @@ mod tests {
 
         // Invalid zero_threshold
         assert!(NativeHistogramConfig::new(2.0, 160, -1.0).is_err());
+    }
+
+    #[test]
+    fn invalid_config_reports_a_build_error() {
+        let err = NativeHistogramConfig::new(0.5, 100, 0.001).unwrap_err();
+        assert!(matches!(err, crate::BuildError::InvalidNativeHistogramConfig(_)));
+        assert!(err.to_string().contains("bucket_factor"));
+    }
+
+    #[test]
+    fn valid_config_is_accepted() {
+        assert!(NativeHistogramConfig::new(1.1, 100, 0.001).is_ok());
     }
 }

@@ -16,4 +16,8 @@ pub enum BuildError {
     /// Bucket duration cannot be zero.
     #[error("bucket durations cannot be set to zero")]
     ZeroBucketDuration,
+
+    /// The native histogram configuration was invalid.
+    #[error("invalid native histogram configuration: {0}")]
+    InvalidNativeHistogramConfig(&'static str),
 }
