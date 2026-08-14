@@ -126,6 +126,23 @@ pub fn sanitize_label_key(key: &str) -> String {
         .collect()
 }
 
+/// A label key made safe for Prometheus exposition.
+///
+/// Applies [`sanitize_label_key`], then prefixes a third underscore onto a key
+/// beginning with two, because Prometheus reserves the `__` prefix for its own
+/// internal labels and the collision is otherwise silent.
+pub fn exposition_label_key(key: &str) -> String {
+    let sanitized = sanitize_label_key(key);
+    if sanitized.starts_with("__") {
+        let mut out = String::with_capacity(sanitized.len() + 1);
+        out.push('_');
+        out.push_str(&sanitized);
+        out
+    } else {
+        sanitized
+    }
+}
+
 /// Sanitizes a label value to be valid under the Prometheus [data model].
 ///
 /// [data model]: https://prometheus.io/docs/concepts/data_model/#metric-names-and-labels
@@ -323,20 +340,6 @@ mod tests {
                 assert!(valid_label_key_start_character(*c),
                     "first character of label key was not valid");
             }
-
-            // Label keys cannot begin with two underscores, as that format is reserved for internal
-            // use.
-            //
-            // TODO: More closely examine how official Prometheus client libraries handle label key sanitization
-            // and follow whatever they do, so it's not actually clear if transforming `__foo` to `___foo` would
-            // be valid, given that it still technically starts with two underscores.
-            /*if as_chars.len() == 2 {
-                assert!(!(as_chars[0] == '_' && as_chars[1] == '_'));
-            } else if as_chars.len() == 3 {
-                if as_chars[0] == '_' && as_chars[1] == '_' {
-                    assert_eq!(as_chars[2], '_');
-                }
-            }*/
 
             assert!(as_chars.iter().all(|c| valid_label_key_character(*c)),
                 "invalid character in label key");

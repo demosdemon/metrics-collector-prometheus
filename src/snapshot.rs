@@ -74,6 +74,21 @@ impl LabelPair {
     pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
         Self { label: label.into(), value: value.into() }
     }
+
+    /// The label key with characters invalid in Prometheus replaced, and a
+    /// leading `__` prefixed with a third underscore.
+    ///
+    /// Takes no [`NamingOptions`]: unlike
+    /// suffixing, sanitization is not configurable — Prometheus either
+    /// accepts a key or it does not.
+    pub fn exposition_label(&self) -> String {
+        crate::naming::exposition_label_key(&self.label)
+    }
+
+    /// The label value with backslashes, quotes, and newlines escaped.
+    pub fn exposition_value(&self) -> String {
+        crate::naming::sanitize_label_value(&self.value)
+    }
 }
 
 /// The Prometheus metric type of a [`MetricFamily`].
@@ -755,6 +770,21 @@ mod tests {
             .map(|m| m.labels.iter().find(|l| l.label == "tier").unwrap().value.as_str())
             .collect();
         assert_eq!(tiers, vec!["a", "b"], "metrics within a family must be sorted by labels");
+    }
+
+    #[test]
+    fn label_pair_keeps_raw_and_sanitizes_on_demand() {
+        let pair = LabelPair::new("__reserved", "a\"b\\c\nd");
+
+        // Raw values are preserved -- this assertion is the point. A regression
+        // that sanitizes at collection time fails HERE, not silently downstream.
+        assert_eq!(pair.label, "__reserved");
+        assert_eq!(pair.value, "a\"b\\c\nd");
+
+        // A leading double underscore gains a third.
+        assert_eq!(pair.exposition_label(), "___reserved");
+        // Quotes, backslashes, and newlines are escaped.
+        assert_eq!(pair.exposition_value(), "a\\\"b\\\\c\\nd");
     }
 
     #[test]
