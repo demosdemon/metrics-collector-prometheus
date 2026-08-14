@@ -55,6 +55,12 @@ jobs:
 
   semver:
     runs-on: ubuntu-latest
+    # cargo-semver-checks has no crates.io baseline to compare against until
+    # 0.1.0 is published, and errors rather than skipping when none exists.
+    # Remove this once 0.1.0 is published: from then on, the crate's
+    # compatibility promise (adding a field is never a breaking change) rests
+    # entirely on this check being enforcing.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: obi1kenobi/cargo-semver-checks-action@v2
