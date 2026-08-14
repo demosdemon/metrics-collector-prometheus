@@ -17,6 +17,11 @@ use crate::CollectorHandle;
 /// For a guard held for the process lifetime, or owned by synchronous code,
 /// `Drop` is the right default. To tear down from an async context, call
 /// [`shutdown`](Self::shutdown) inside `spawn_blocking` instead.
+///
+/// Note also that `Drop` silently discards a panic in the upkeep thread --
+/// propagating it there risks a double panic if the guard is itself being
+/// dropped during an unrelated unwind. [`shutdown`](Self::shutdown) surfaces
+/// that outcome instead, for callers that can act on it.
 #[derive(Debug)]
 pub struct UpkeepGuard {
     stop: Option<SyncSender<()>>,
@@ -27,15 +32,36 @@ impl UpkeepGuard {
     /// Stops the thread and waits for it to exit.
     ///
     /// Identical to dropping the guard, but callable from a context where the
-    /// blocking join can be moved off the current thread.
-    pub fn shutdown(mut self) {
-        self.stop_and_join();
+    /// blocking join can be moved off the current thread, and -- unlike
+    /// `Drop` -- returns the upkeep thread's outcome instead of silently
+    /// discarding it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err` if the upkeep thread panicked. A returned `Err` means
+    /// upkeep has already stopped: [`run_upkeep`](CollectorHandle::run_upkeep)
+    /// is no longer running on a schedule, and the collector's rolling
+    /// summary data can grow unbounded until upkeep is resumed some other
+    /// way, such as calling `run_upkeep` manually or spawning a new guard.
+    pub fn shutdown(mut self) -> std::thread::Result<()> {
+        self.signal_stop();
+        match self.thread.take() {
+            Some(thread) => thread.join(),
+            None => Ok(()),
+        }
     }
 
-    fn stop_and_join(&mut self) {
-        // Dropping the sender disconnects the channel, which wakes recv_timeout
-        // immediately whether or not the send succeeds.
+    /// Drops the stop sender, disconnecting the channel. This wakes the
+    /// thread's `recv_timeout` immediately, whether or not the guard ever
+    /// sent on it.
+    fn signal_stop(&mut self) {
         drop(self.stop.take());
+    }
+}
+
+impl Drop for UpkeepGuard {
+    fn drop(&mut self) {
+        self.signal_stop();
         if let Some(thread) = self.thread.take() {
             // A panic inside the upkeep thread is not re-raised here: joining
             // an already-unwound thread returns `Err`, and propagating that
@@ -43,15 +69,11 @@ impl UpkeepGuard {
             // guard is itself being dropped while unwinding. The upkeep
             // thread only ever calls `CollectorHandle::run_upkeep`, so a
             // panic there is a bug worth surfacing -- but surfacing it by
-            // aborting the *caller's* unwind is worse than losing it.
+            // aborting the *caller's* unwind is worse than losing it. Callers
+            // that want to observe the panic should call `shutdown` instead
+            // of relying on `Drop`.
             let _ = thread.join();
         }
-    }
-}
-
-impl Drop for UpkeepGuard {
-    fn drop(&mut self) {
-        self.stop_and_join();
     }
 }
 
@@ -85,7 +107,9 @@ mod tests {
         // hour. recv_timeout wakes on the signal instead.
         let guard = handle.spawn_upkeep(Duration::from_secs(3600));
         let start = Instant::now();
-        guard.shutdown();
+        // Pin the success case: on the normal path the upkeep thread never
+        // panics, so `shutdown` must return `Ok`, not merely be ignored.
+        assert!(guard.shutdown().is_ok(), "the upkeep thread must not have panicked");
         assert!(
             start.elapsed() < Duration::from_secs(5),
             "shutdown must not wait out the interval"
