@@ -5,6 +5,7 @@ use crate::naming::sanitize_metric_name;
 /// Used for specifying overrides for buckets, allowing a default set of histogram buckets to be
 /// specified while adjusting the buckets that get used for specific metrics.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[non_exhaustive]
 pub enum Matcher {
     /// Matches the entire metric name.
     Full(String),

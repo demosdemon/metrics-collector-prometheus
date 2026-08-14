@@ -193,6 +193,7 @@ impl Inner {
 /// builder methods on [`PrometheusCollectorBuilder`](crate::PrometheusCollectorBuilder) for
 /// building and installing it.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct PrometheusCollector {
     inner: Arc<Inner>,
 }
@@ -263,6 +264,7 @@ impl Recorder for PrometheusCollector {
 /// it collects a snapshot of the current metrics as a structured representation for the caller to
 /// consume or convert into a wire format of their choosing.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct CollectorHandle {
     inner: Arc<Inner>,
 }

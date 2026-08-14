@@ -23,6 +23,7 @@ use crate::CollectorHandle;
 
 /// Builder for creating and installing a Prometheus recorder.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct PrometheusCollectorBuilder {
     quantiles: Vec<Quantile>,
     bucket_duration: Option<Duration>,

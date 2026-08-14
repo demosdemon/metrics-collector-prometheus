@@ -4,6 +4,7 @@ use thiserror::Error;
 
 /// Errors that could occur while building or installing a Prometheus recorder.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum BuildError {
     /// Installing the recorder did not succeed.
     #[error("failed to install collector as global recorder: {0}")]

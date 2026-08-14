@@ -612,6 +612,7 @@ pub(crate) fn calculate_schema_from_bucket_factor(bucket_factor: f64) -> i32 {
 
 /// Configuration for native histograms.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct NativeHistogramConfig {
     /// The base for the exponential buckets. Must be greater than 1.
     /// Common values are 2.0 for power-of-2 buckets, or smaller values
